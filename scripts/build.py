@@ -85,12 +85,15 @@ def slugify(s):
     s = re.sub(r"[^a-z0-9]+", "-", str(s).lower()).strip("-")
     return "-".join(s.split("-")[:3])
 
+# نفس قاعدة البوت: أسهم بس، من غير صناديق ومؤشرات
+FUNDS = {"EGX30ETF", "KASABF", "EGREF", "EGX33ETF", "TMGHETF"}
 STOCKS = []
 for sym, f in fmap.items():
     t = tvmap.get(sym)
     if not t: continue
     ar_full = norm(f.get("ARB_NAME"))
     if not ar_full: continue
+    if sym in FUNDS or "صندوق" in ar_full: continue
     ar_short = norm(f.get("arb_shortname")) or ar_full
     if len(ar_short) < 3: ar_short = ar_full
     sector_ar = norm(f.get("arabic_desc")) or norm(f.get("ENG_DESC")) or "أسهم"

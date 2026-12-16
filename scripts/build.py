@@ -106,7 +106,7 @@ def summary(s):
     if rsi is None: t4 = ""
     elif rsi >= 70: t4 = f"مؤشر القوة النسبية {rsi:.0f} — فوق 70، يعني السهم صعد بسرعة في الفترة اللي فاتت."
     elif rsi <= 30: t4 = f"مؤشر القوة النسبية {rsi:.0f} — تحت 30، يعني السهم نزل بسرعة في الفترة اللي فاتت."
-    else: t4 = f"مؤشر القوة النسبية {rsi:.0f} — في النطاق المحايد (30–70)."
+    else: t4 = f"مؤشر القوة النسبية {rsi:.0f} — في النطاق المحايد بين 30 و70."
     return " ".join(x for x in (t1, t2, t3, t4) if x)
 
 # ---------------- templates ----------------
@@ -249,10 +249,9 @@ def stock_page(meta):
         if not hi or not lo: continue
         dh, dl = dist(c, hi), dist(c, lo)
         lv.append(f'<li><span class="k">{label}</span><span class="v">من <bdi>{price(lo)}</bdi> إلى <bdi>{price(hi)}</bdi></span></li>')
-        lv.append(f'<li style="padding-top:2px"><span class="k" style="font-size:13px">المسافة من السعر الحالي</span><span class="v" style="font-size:13.5px"><bdi>{pct(dh, dec=1)}</bdi> من الأعلى · <bdi>{pct(dl, dec=1)}</bdi> من الأدنى</span></li>')
     o.append(f"""<div class="card">
   <h2>مستويات مرجعية</h2>
-  <p style="font-size:13.5px;color:#5f6f69;margin-bottom:10px">أعلى وأدنى سعر وصله السهم في الفترات دي، والمسافة بينهم وبين سعره النهاردة. دي أرقام حصلت فعلًا — مش أهداف ولا توقعات.</p>
+  <p style="font-size:13.5px;color:#5f6f69;margin-bottom:10px">أعلى وأدنى سعر وصله السهم في الفترات دي. دي أرقام حصلت فعلًا — مش أهداف ولا توقعات.</p>
   <ul class="rows">{''.join(lv)}</ul>
 </div>""")
     # performance

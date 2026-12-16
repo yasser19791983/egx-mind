@@ -63,7 +63,7 @@ h1 .sym{font-size:15px;font-weight:700;color:var(--muted);background:var(--chip)
 /* range bar */
 .range{margin-top:16px}
 .range .labels{display:flex;justify-content:space-between;font-size:12.5px;color:var(--muted);margin-bottom:6px}
-.track{position:relative;height:8px;border-radius:99px;background:linear-gradient(90deg,#f3d3cd,#e9efe9,#cfe6da)}
+.track{position:relative;height:8px;border-radius:99px;background:linear-gradient(270deg,#f3d3cd,#e9efe9,#cfe6da)}
 .pin{position:absolute;top:-4px;width:4px;height:16px;border-radius:2px;background:var(--brand);transform:translateX(50%)}
 .range .note{font-size:12.5px;color:var(--muted);margin-top:6px}
 

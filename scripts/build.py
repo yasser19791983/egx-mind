@@ -91,7 +91,7 @@ def summary(s):
         t1 = f"السهم تحت متوسطاته التلاتة ({' و'.join(str(n) for n in allm)} يوم)، يعني الحركة العامة لتحت."
     else:
         t1 = (f"المتوسطات متضاربة: فوق متوسط {' و'.join(str(n) for n in above)} يوم، "
-              f"وتحت متوسط {' و'.join(str(n) for n in allm if n not in above)} يوم — مفيش اتجاه واحد واضح.")
+              f"وتحت متوسط {' و'.join(str(n) for n in allm if n not in above)} يوم، فمفيش اتجاه واحد واضح.")
     r = s.get("relative_volume_10d_calc")
     if r is None: t2 = "مفيش رقم للحجم النهاردة."
     elif r >= 1.5: t2 = f"الحجم النهاردة أعلى من المعتاد ({r:.1f}× متوسط آخر 10 أيام)."
@@ -104,9 +104,9 @@ def summary(s):
     else: t3 = "والسهم في وسط مدى السنة."
     rsi = s.get("RSI")
     if rsi is None: t4 = ""
-    elif rsi >= 70: t4 = f"مؤشر القوة النسبية {rsi:.0f} — فوق 70، يعني السهم صعد بسرعة في الفترة اللي فاتت."
-    elif rsi <= 30: t4 = f"مؤشر القوة النسبية {rsi:.0f} — تحت 30، يعني السهم نزل بسرعة في الفترة اللي فاتت."
-    else: t4 = f"مؤشر القوة النسبية {rsi:.0f} — في النطاق المحايد بين 30 و70."
+    elif rsi >= 70: t4 = f"مؤشر القوة النسبية {rsi:.0f} فوق 70، يعني السهم صعد بسرعة في الفترة اللي فاتت."
+    elif rsi <= 30: t4 = f"مؤشر القوة النسبية {rsi:.0f} تحت 30، يعني السهم نزل بسرعة في الفترة اللي فاتت."
+    else: t4 = f"مؤشر القوة النسبية {rsi:.0f} في النطاق المحايد بين 30 و70."
     return " ".join(x for x in (t1, t2, t3, t4) if x)
 
 # ---------------- templates ----------------
@@ -142,9 +142,9 @@ HEAD = Template("""<!doctype html>
 FOOT = Template("""</main>
 <footer class="site"><div class="wrap">
   <p class="legal">$disclaimer</p>
-  <p>البيانات: TradingView (EGX) — متأخرة حوالي 15 دقيقة · آخر تحديث: $updated</p>
+  <p>البيانات: TradingView (EGX)، متأخرة حوالي 15 دقيقة · آخر تحديث: $updated</p>
   <p>الموقع مش تابع للبورصة المصرية ولا لأي شركة وساطة أو تداول.</p>
-  <p>عقل البورصة المصرية — <a href="$bot">@egxmindbot</a> · <a href="$channel">القناة</a></p>
+  <p>عقل البورصة المصرية · <a href="$bot">@egxmindbot</a> · <a href="$channel">القناة</a></p>
 </div></footer>
 </body></html>
 """)
@@ -187,9 +187,9 @@ def stock_page(meta):
     above, allm = ma_state(s)
     name = meta["name_ar"]
     url = SITE["base_url"] + "stocks/" + sym + ".html"
-    title = f"سهم {name} ({sym}) — السعر والمستويات | عقل البورصة المصرية"
+    title = f"سهم {name} ({sym}): السعر والمستويات | عقل البورصة المصرية"
     desc = (f"{name} {sym}: السعر {price(c)} ج.م، التغير {pct(ch)}، حجم التداول، المتوسطات، "
-            f"ومستويات الشهر والسنة. بيانات متأخرة 15 دقيقة — تحليل تعليمي مش نصيحة استثمارية.")
+            f"ومستويات الشهر والسنة. بيانات متأخرة 15 دقيقة · تحليل تعليمي مش نصيحة استثمارية.")
     o = [page_head(title, desc, url, 1)]
     o.append(f"""<div class="hero">
   <p class="kicker">سهم مصري · {esc(meta['sector_ar'])}</p>
@@ -199,7 +199,7 @@ def stock_page(meta):
     # CTA at the very top
     o.append(CTA.substitute(
         head=f"سهم {name} عندك في البوت، مش بس هنا",
-        body="البوت بيبعتلك كل يوم الساعة 9:45 قائمة الأسهم اللي عليها حركة، وقراءة السوق، وسجل إشارات منشور بالنتيجة — والتنبيهات على أسهمك.",
+        body="البوت بيبعتلك كل يوم الساعة 9:45 قائمة الأسهم اللي عليها حركة، وقراءة السوق، وسجل إشارات منشور بالنتيجة، والتنبيهات على أسهمك.",
         link=esc(f"{SITE['bot']}?start={sym}")))
     # price card
     o.append(f"""<div class="card">
@@ -220,7 +220,7 @@ def stock_page(meta):
   <div class="range">
     <div class="labels"><span>أدنى 52 أسبوع: <bdi>{price(s.get('price_52_week_low'))}</bdi></span><span>أعلى 52 أسبوع: <bdi>{price(s.get('price_52_week_high'))}</bdi></span></div>
     <div class="track"><span class="pin" style="right:{p52:.1f}%"></span></div>
-    <div class="note">السهم عند <bdi>{p52:.0f}%</bdi> من مدى السنة — {esc(meta['about_ar'])}</div>
+    <div class="note">السهم عند <bdi>{p52:.0f}%</bdi> من مدى السنة. {esc(meta['about_ar'])}</div>
   </div>
 </div>""")
     # readings
@@ -252,7 +252,7 @@ def stock_page(meta):
         lv.append(f'<li><span class="k">{label}</span><span class="v">من <bdi>{price(lo)}</bdi> إلى <bdi>{price(hi)}</bdi></span></li>')
     o.append(f"""<div class="card">
   <h2>مستويات مرجعية</h2>
-  <p style="font-size:13.5px;color:#5f6f69;margin-bottom:10px">أعلى وأدنى سعر وصله السهم في الفترات دي. دي أرقام حصلت فعلًا — مش أهداف ولا توقعات.</p>
+  <p style="font-size:13.5px;color:#5f6f69;margin-bottom:10px">أعلى وأدنى سعر وصله السهم في الفترات دي. دي أرقام حصلت فعلًا، مش أهداف ولا توقعات.</p>
   <ul class="rows">{''.join(lv)}</ul>
 </div>""")
     # performance
@@ -268,7 +268,7 @@ def stock_page(meta):
     o.append(f"""<div class="card">
   <h2>بالمصري</h2>
   <p>{esc(summary(s))}</p>
-  <p style="font-size:13.5px;color:#5f6f69">ده وصف للأرقام اللي فوق — مش توصية بشراء أو بيع، ومش توقع للسعر.</p>
+  <p style="font-size:13.5px;color:#5f6f69">ده وصف للأرقام اللي فوق، مش توصية بشراء أو بيع، ومش توقع للسعر.</p>
 </div>""")
     # what stays in the bot
     o.append("""<div class="card">
@@ -291,15 +291,15 @@ def stock_page(meta):
 
 def home_page(cards):
     url = SITE["base_url"]
-    title = "عقل البورصة المصرية — أسعار وتحليل أسهم البورصة المصرية بالعربي"
-    desc = ("صفحة لكل سهم في البورصة المصرية: السعر، التغير، المتوسطات، والمستويات — بالعربي، "
+    title = "عقل البورصة المصرية: أسعار وتحليل أسهم البورصة المصرية بالعربي"
+    desc = ("صفحة لكل سهم في البورصة المصرية: السعر، التغير، المتوسطات، والمستويات، بالعربي، "
             "وتتحدّث كل يوم بعد قفل السوق. تحليل تعليمي مش نصيحة استثمارية.")
     o = [page_head(title, desc, url, 0)]
     eg = SNAP.get("egx30") or {}
     o.append(f"""<div class="hero">
   <p class="kicker">البورصة المصرية بالعربي</p>
   <h1>عقل البورصة المصرية</h1>
-  <p class="lead">صفحة لكل سهم مصري: السعر النهاردة، مكانه من متوسطاته، ومستوياته — تتحدّث كل يوم بعد قفل السوق.</p>
+  <p class="lead">صفحة لكل سهم مصري: السعر النهاردة، مكانه من متوسطاته، ومستوياته. تتحدّث كل يوم بعد قفل السوق.</p>
 </div>""")
     if eg:
         o.append(f"""<div class="card">
@@ -321,7 +321,7 @@ def home_page(cards):
     <li><span class="k">تتحدّث أوتوماتيك</span><span class="v">كل يوم بعد القفل</span></li>
     <li><span class="k">مصدر البيانات</span><span class="v">TradingView · متأخرة 15 دقيقة</span></li>
   </ul>
-  <p style="font-size:14px;color:#5f6f69;margin-top:12px">الفكرة بسيطة: اللي بيدوّر في جوجل على سهم مصري يلاقي صفحة عربية فيها أرقام حقيقية — بدل ما يلاقي منتدى. واللي عايز أكتر يفتح البوت.</p>
+  <p style="font-size:14px;color:#5f6f69;margin-top:12px">الفكرة بسيطة: اللي بيدوّر في جوجل على سهم مصري يلاقي صفحة عربية فيها أرقام حقيقية، بدل ما يلاقي منتدى. واللي عايز أكتر يفتح البوت.</p>
 </div>""")
     o.append('<h2 style="font-size:17px;margin:22px 0 12px">الأسهم</h2><div class="slist">')
     for m in META["stocks"]:

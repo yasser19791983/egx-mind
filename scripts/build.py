@@ -1,276 +1,354 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Build the static EGX site from data/snapshot.json + data/stocks.json.
-No server, no database: every page is a file that gets committed."""
-import json, os, datetime, html, re
-from string import Template
+"""بناء صفحات الموقع من فيد البورصة + أرقام TradingView. مفيش سيرفر ومفيش قاعدة بيانات."""
+import json, os, re, html, datetime
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SNAP = json.load(open(os.path.join(ROOT, "data/snapshot.json"), encoding="utf-8"))
-META = json.load(open(os.path.join(ROOT, "data/stocks.json"), encoding="utf-8"))
-SITE = META["site"]
-OUT = os.path.abspath(os.environ.get("OUT_DIR", os.path.join(ROOT, "site")))
-BY = {s["symbol"]: s for s in SNAP["stocks"]}
-
-DISCLAIMER = ("تحليل تعليمي وليس نصيحة استثمارية. مفيش في الصفحة دي أي توصية بشراء أو بيع، "
-              "والأرقام دي وصف للي حصل، مش توقع للي هيحصل. البيانات من TradingView ومتأخرة حوالي 15 دقيقة، "
-              "ومش بديل عن بيانات وسيطك أو عن إفصاحات البورصة.")
-
-def esc(t): return html.escape(str(t), quote=True)
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DATA = os.path.join(HERE, "data")
+OUT = os.path.abspath(os.environ.get("OUT_DIR", os.path.join(HERE, "site")))
+CFG = json.load(open(os.path.join(DATA, "config.json"), encoding="utf-8"))
+FEED = json.load(open(os.path.join(DATA, "feed.json"), encoding="utf-8"))
+TV = json.load(open(os.path.join(DATA, "snapshot.json"), encoding="utf-8"))
+BASE = CFG["base_url"].rstrip("/") + "/"
+BRAND = CFG["brand"]; BRAND_EN = CFG["brand_en"]
+BOT = CFG["bot"]; CHANNEL = CFG["channel"]
+GOOGLE_VERIFY = CFG.get("google_verification", "").strip()
 
 AR = re.compile(r"[\u0600-\u06FF]")
 def B(x):
-    """Wrap pure-numeric strings in <bdi> so RTL layout doesn't reorder signs/percent."""
     t = str(x)
     return t if AR.search(t) else f"<bdi>{t}</bdi>"
+def esc(t): return html.escape(str(t), quote=True)
+def norm(s):
+    s = re.sub(r"\s+", " ", str(s or "")).strip()
+    s = re.sub(r"\s*\)\s*", ")", s)
+    s = re.sub(r"\(\s*", "(", s)
+    s = re.sub(r"\s+-\s*", " - ", s)
+    return s.strip(" -")
 
 def price(x):
-    if x is None: return "—"
+    if x in (None, "", 0) and x != 0: return "—"
+    try: x = float(x)
+    except Exception: return "—"
+    if x == 0: return "—"
     return f"{x:,.2f}" if abs(x) >= 1 else f"{x:,.3f}"
-
-def pct(x, sign=True, dec=2):
-    if x is None: return "—"
-    return (f"{x:+.{dec}f}%" if sign else f"{x:.{dec}f}%")
-
+def pct(x, dec=2, sign=True):
+    if x is None or x == "": return "—"
+    try: x = float(x)
+    except Exception: return "—"
+    return f"{x:+.{dec}f}%" if sign else f"{x:.{dec}f}%"
+def num(x, dec=0):
+    if x is None or x == "": return "—"
+    try: return f"{float(x):,.{dec}f}"
+    except Exception: return "—"
 def vol(x):
     if not x: return "—"
+    x = float(x)
     if x >= 1e6: return f"{x/1e6:.2f} مليون"
     if x >= 1e3: return f"{x/1e3:.0f} ألف"
     return f"{x:,.0f}"
-
-def egp_m(x):
+def money(x):
     if not x: return "—"
+    x = float(x)
     if x >= 1e9: return f"{x/1e9:.2f} مليار ج.م"
     if x >= 1e6: return f"{x/1e6:.1f} مليون ج.م"
-    return f"{x/1e3:.0f} ألف ج.م"
-
-def cap(x):
-    if not x: return "—"
-    if x >= 1e9: return f"{x/1e9:.0f} مليار ج.م"
-    return f"{x/1e6:.0f} مليون ج.م"
-
-def dt_ar(iso):
-    d = datetime.datetime.fromisoformat(iso)
-    months = ["يناير","فبراير","مارس","أبريل","مايو","يونيو","يوليو","أغسطس","سبتمبر","أكتوبر","نوفمبر","ديسمبر"]
-    h12 = d.hour % 12 or 12
-    ap = "ص" if d.hour < 12 else "م"
-    return f"{d.day} {months[d.month-1]} {d.year}، {h12}:{d.minute:02d} {ap}"
-
+    if x >= 1e3: return f"{x/1e3:.0f} ألف ج.م"
+    return f"{x:,.0f} ج.م"
 def cls(x):
-    if x is None: return "flat"
+    try: x = float(x)
+    except Exception: return "flat"
     return "up" if x > 0 else ("down" if x < 0 else "flat")
-
 def arrow(x):
-    if x is None: return ""
+    try: x = float(x)
+    except Exception: return ""
     return "▲" if x > 0 else ("▼" if x < 0 else "■")
 
-def dist(price_v, level):
-    if not level or not price_v: return None
-    return (price_v - level) / level * 100.0
+MONTHS = ["يناير","فبراير","مارس","أبريل","مايو","يونيو","يوليو","أغسطس","سبتمبر","أكتوبر","نوفمبر","ديسمبر"]
+def dt_ar(iso, with_time=True):
+    if not iso: return "—"
+    try: d = datetime.datetime.fromisoformat(str(iso)[:19])
+    except Exception: return "—"
+    s = f"{d.day} {MONTHS[d.month-1]} {d.year}"
+    if with_time:
+        h12 = d.hour % 12 or 12
+        s += f"، {h12}:{d.minute:02d} {'ص' if d.hour < 12 else 'م'}"
+    return s
 
+# ---------- merge the two sources ----------
+fmap = {}
+for r in FEED["rows"]:
+    sym = (r.get("Reuters") or "").replace(".CA", "").upper()
+    if sym: fmap[sym] = r
+tvmap = {s["symbol"]: s for s in TV["stocks"]}
+
+def slugify(s):
+    s = re.sub(r"[^a-z0-9]+", "-", str(s).lower()).strip("-")
+    return "-".join(s.split("-")[:3])
+
+STOCKS = []
+for sym, f in fmap.items():
+    t = tvmap.get(sym)
+    if not t: continue
+    ar_full = norm(f.get("ARB_NAME"))
+    if not ar_full: continue
+    ar_short = norm(f.get("arb_shortname")) or ar_full
+    if len(ar_short) < 3: ar_short = ar_full
+    sector_ar = norm(f.get("arabic_desc")) or norm(f.get("ENG_DESC")) or "أسهم"
+    sector_en = norm(f.get("ENG_DESC")) or sector_ar
+    STOCKS.append({
+        "sym": sym, "ar_full": ar_full, "ar_short": ar_short,
+        "en": norm(f.get("ENG_NAME")), "sector_ar": sector_ar, "sector_en": sector_en,
+        "sector_slug": slugify(sector_en),
+        "close": f.get("CLOSE_PRICE"), "chg": f.get("LAST_CHANGE_PRC"), "chg_abs": f.get("LAST_CHANGE"),
+        "open": f.get("OPEN_PRICE"),
+        "high": max([x for x in (f.get("HIGH_PRICE"), f.get("OPEN_PRICE"), f.get("CLOSE_PRICE"), f.get("LOW_PRICE")) if x] or [0]) or None,
+        "low": min([x for x in (f.get("LOW_PRICE"), f.get("OPEN_PRICE"), f.get("CLOSE_PRICE"), f.get("HIGH_PRICE")) if x] or [0]) or None,
+        "prev": f.get("PREVIOUS_CLOSE"), "vol": f.get("TOTAL_VOLUME"), "value": f.get("TOTAL_VALUE"),
+        "trades": f.get("TOTAL_TRADES"), "vwap": f.get("vwap"),
+        "hi52": f.get("HIGH_52_WEEK") or t.get("price_52_week_high"),
+        "lo52": f.get("LOW_52_WEEk") or t.get("price_52_week_low"),
+        "avg5": f.get("AVG_5Day"), "avg30": f.get("AVG_30Day"), "avg90": f.get("AVG_90Day"),
+        "mcap": f.get("MARKET_CAP"), "shares": f.get("LISTED_SHARES"), "free": f.get("FREE_FLOAT"),
+        "eps": f.get("EPS"), "pe": f.get("PE_RATIO"), "div": f.get("DIVIDEND_YIELD_PERC"),
+        "trade_date": f.get("LAST_TRADE_DATE"),
+        "rsi": t.get("RSI"), "sma20": t.get("SMA20"), "sma50": t.get("SMA50"), "sma200": t.get("SMA200"),
+        "atr": t.get("ATR"), "hi1m": t.get("High.1M"), "lo1m": t.get("Low.1M"),
+        "hi3m": t.get("High.3M"), "lo3m": t.get("Low.3M"),
+        "perf_w": t.get("Perf.W"), "perf_m": t.get("Perf.1M"), "perf_3m": t.get("Perf.3M"), "perf_y": t.get("Perf.Y"),
+    })
+STOCKS.sort(key=lambda s: s["ar_short"].replace("ال", "", 1))
+BY = {s["sym"]: s for s in STOCKS}
+SECTORS = {}
+for s in STOCKS: SECTORS.setdefault(s["sector_slug"], {"ar": s["sector_ar"], "en": s["sector_en"], "stocks": []})["stocks"].append(s)
+for k in SECTORS: SECTORS[k]["stocks"].sort(key=lambda s: -(s["mcap"] or 0))
+SECTOR_ORDER = sorted(SECTORS, key=lambda k: -len(SECTORS[k]["stocks"]))
+SECTOR_OF = {s["sym"]: s["sector_slug"] for s in STOCKS}
+
+SESSION = STOCKS[0]["trade_date"] if STOCKS else ""
+def session_label():
+    return dt_ar(SESSION) if SESSION else "—"
+
+# ---------- helpers ----------
 def pos52(s):
-    lo, hi = s.get("price_52_week_low"), s.get("price_52_week_high")
-    if not lo or not hi or hi <= lo: return None
-    return max(0.0, min(100.0, (s["close"] - lo) / (hi - lo) * 100.0))
+    lo, hi, c = s.get("lo52"), s.get("hi52"), s.get("close")
+    try:
+        lo, hi, c = float(lo), float(hi), float(c)
+    except Exception: return None
+    if hi <= lo: return None
+    return max(0.0, min(100.0, (c - lo) / (hi - lo) * 100.0))
+
+def dist(c, lv):
+    try: return (float(c) - float(lv)) / float(lv) * 100.0
+    except Exception: return None
 
 def ma_state(s):
-    c = s["close"]
-    names = []
-    if s.get("SMA20"): names.append((20, s["SMA20"]))
-    if s.get("SMA50"): names.append((50, s["SMA50"]))
-    if s.get("SMA200"): names.append((200, s["SMA200"]))
-    above = [n for n, v in names if c > v]
-    return above, [n for n, _ in names]
+    c = s["close"]; out = []
+    for n in (20, 50, 200):
+        v = s.get(f"sma{n}")
+        if v: out.append((n, v))
+    above = [n for n, v in out if c > v]
+    return above, [n for n, _ in out]
 
 def summary(s):
-    c = s["close"]
-    above, allm = ma_state(s)
-    if len(above) == len(allm) and allm:
+    c = s["close"]; above, allm = ma_state(s)
+    if allm and len(above) == len(allm):
         t1 = f"السهم فوق متوسطاته التلاتة ({' و'.join(str(n) for n in allm)} يوم)، يعني الحركة العامة لفوق."
-    elif not above and allm:
+    elif allm and not above:
         t1 = f"السهم تحت متوسطاته التلاتة ({' و'.join(str(n) for n in allm)} يوم)، يعني الحركة العامة لتحت."
-    else:
+    elif allm:
         t1 = (f"المتوسطات متضاربة: فوق متوسط {' و'.join(str(n) for n in above)} يوم، "
               f"وتحت متوسط {' و'.join(str(n) for n in allm if n not in above)} يوم، فمفيش اتجاه واحد واضح.")
-    r = s.get("relative_volume_10d_calc")
-    if r is None: t2 = "مفيش رقم للحجم النهاردة."
-    elif r >= 1.5: t2 = f"الحجم النهاردة أعلى من المعتاد ({r:.1f}× متوسط آخر 10 أيام)."
-    elif r <= 0.6: t2 = f"التداول النهاردة هادي ({r:.1f}× المعتاد في آخر 10 أيام)."
-    else: t2 = f"الحجم النهاردة قريب من المعتاد ({r:.1f}× متوسط آخر 10 أيام)."
+    else: t1 = ""
+    a30, v = s.get("avg30"), s.get("vol")
+    if a30 and v:
+        r = float(v) / float(a30)
+        if r >= 1.5: t2 = f"الحجم النهاردة أعلى من المعتاد ({r:.1f} ضعف متوسط آخر 30 يوم)."
+        elif r <= 0.6: t2 = f"التداول النهاردة هادي ({r:.1f} ضعف المعتاد في آخر 30 يوم)."
+        else: t2 = f"الحجم النهاردة قريب من المعتاد ({r:.1f} ضعف متوسط آخر 30 يوم)."
+    else: t2 = ""
     p = pos52(s)
     if p is None: t3 = ""
     elif p >= 80: t3 = "والسهم قريب من أعلى مستوى له في السنة."
     elif p <= 20: t3 = "والسهم قريب من أدنى مستوى له في السنة."
     else: t3 = "والسهم في وسط مدى السنة."
-    rsi = s.get("RSI")
+    rsi = s.get("rsi")
     if rsi is None: t4 = ""
     elif rsi >= 70: t4 = f"مؤشر القوة النسبية {rsi:.0f} فوق 70، يعني السهم صعد بسرعة في الفترة اللي فاتت."
     elif rsi <= 30: t4 = f"مؤشر القوة النسبية {rsi:.0f} تحت 30، يعني السهم نزل بسرعة في الفترة اللي فاتت."
     else: t4 = f"مؤشر القوة النسبية {rsi:.0f} في النطاق المحايد بين 30 و70."
     return " ".join(x for x in (t1, t2, t3, t4) if x)
 
-# ---------------- templates ----------------
-HEAD = Template("""<!doctype html>
+def write(path, text):
+    full = os.path.join(OUT, path)
+    os.makedirs(os.path.dirname(full), exist_ok=True)
+    open(full, "w", encoding="utf-8").write(text)
+
+def head(title, desc, canonical, jsonld):
+    verify = f'<meta name="google-site-verification" content="{esc(GOOGLE_VERIFY)}">\n' if GOOGLE_VERIFY else ""
+    return f"""<!doctype html>
 <html lang="ar" dir="rtl">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>$title</title>
-<meta name="description" content="$desc">
-<link rel="canonical" href="$canonical">
+<title>{esc(title)}</title>
+<meta name="description" content="{esc(desc)}">
+<link rel="canonical" href="{esc(canonical)}">
+{verify}<meta name="robots" content="index,follow,max-image-preview:large">
 <meta property="og:type" content="website">
-<meta property="og:site_name" content="عقل البورصة المصرية">
-<meta property="og:title" content="$title">
-<meta property="og:description" content="$desc">
-<meta property="og:url" content="$canonical">
+<meta property="og:site_name" content="{esc(BRAND)}">
+<meta property="og:title" content="{esc(title)}">
+<meta property="og:description" content="{esc(desc)}">
+<meta property="og:url" content="{esc(canonical)}">
 <meta property="og:locale" content="ar_EG">
 <meta name="theme-color" content="#0d3b2b">
-<link rel="stylesheet" href="$rootassets">
-<script type="application/ld+json">$jsonld</script>
+<link rel="stylesheet" href="{BASE}assets/style.css">
+<script type="application/ld+json">{json.dumps(jsonld, ensure_ascii=False)}</script>
 </head>
 <body>
 <header class="site"><div class="wrap">
-  <a class="brand" href="$roothome">
+  <a class="brand" href="{BASE}">
     <span class="mark">ع</span>
-    <span><b>عقل البورصة المصرية</b><small>EGX MIND</small></span>
+    <span><b>{esc(BRAND)}</b><small>{esc(BRAND_EN)}</small></span>
   </a>
-  <nav class="top"><a href="$roothome">الأسهم</a><a href="$bot">البوت</a></nav>
+  <nav class="top"><a href="{BASE}stocks/">كل الأسهم</a><a href="{BASE}sectors/">القطاعات</a><a href="{esc(BOT)}">البوت</a></nav>
 </div></header>
 <main class="wrap">
-""")
+"""
 
-FOOT = Template("""</main>
+def foot():
+    return f"""</main>
 <footer class="site"><div class="wrap">
-  <p class="legal">$disclaimer</p>
-  <p>البيانات: TradingView (EGX)، متأخرة حوالي 15 دقيقة · آخر تحديث: $updated</p>
+  <p class="legal">{esc(CFG['disclaimer'])}</p>
+  <p>الأرقام من فيد البورصة المصرية المتأخر (حوالي 15 دقيقة) ومن TradingView. آخر جلسة: {session_label()}.</p>
   <p>الموقع مش تابع للبورصة المصرية ولا لأي شركة وساطة أو تداول.</p>
-  <p>عقل البورصة المصرية · <a href="$bot">@egxmindbot</a> · <a href="$channel">القناة</a></p>
+  <p>{esc(BRAND)} · <a href="{esc(BOT)}">@egxmindbot</a> · <a href="{esc(CHANNEL)}">القناة</a></p>
 </div></footer>
 </body></html>
-""")
+"""
 
-CTA = Template("""<div class="cta">
-  <h3>$head</h3>
-  <p>$body</p>
-  <a class="btn" href="$link" rel="noopener">افتح البوت على تيليجرام ←</a>
+def cta(headline, body, sym="site"):
+    return f"""<div class="cta">
+  <h3>{esc(headline)}</h3>
+  <p>{esc(body)}</p>
+  <a class="btn" href="{esc(BOT)}?start={esc(sym)}" rel="noopener">افتح البوت على تيليجرام ←</a>
   <span class="btn-sub">مجاني تبدأ بيه · من غير تحميل تطبيق</span>
-</div>""")
+</div>"""
 
-def write(path, text):
-    full = os.path.join(OUT, path)
-    os.makedirs(os.path.dirname(full), exist_ok=True)
-    with open(full, "w", encoding="utf-8") as f:
-        f.write(text)
+def breadcrumb(items):
+    parts = []
+    for name, url in items:
+        parts.append(f'<a href="{esc(url)}">{esc(name)}</a>' if url else f"<span>{esc(name)}</span>")
+    return f'<nav class="crumbs">{" ‹ ".join(parts)}</nav>'
 
-def page_head(title, desc, canonical, depth):
-    prefix = "../" * depth
-    jsonld = json.dumps({
-        "@context": "https://schema.org", "@type": "WebPage",
-        "name": title, "inLanguage": "ar", "url": canonical,
-        "isPartOf": {"@type": "WebSite", "name": "عقل البورصة المصرية", "url": SITE["base_url"]}
-    }, ensure_ascii=False)
-    return HEAD.substitute(title=esc(title), desc=esc(desc), canonical=esc(canonical),
-                           rootassets=prefix + "assets/style.css", roothome=prefix + "index.html",
-                           bot=esc(SITE["bot"]), jsonld=jsonld)
+def crumb_ld(items):
+    return {"@type": "BreadcrumbList", "itemListElement": [
+        {"@type": "ListItem", "position": i + 1, "name": n, "item": u} for i, (n, u) in enumerate(items)]}
 
-def page_foot(depth):
-    return FOOT.substitute(disclaimer=esc(DISCLAIMER), updated=dt_ar(SNAP["generated_at"]),
-                           bot=esc(SITE["bot"]), channel=esc(SITE["channel"]))
-
-def stock_page(meta):
-    sym = meta["symbol"]
-    s = BY.get(sym)
-    if not s:
-        raise SystemExit("missing symbol in snapshot: " + sym)
-    c = s["close"]; ch = s.get("change")
-    p52 = pos52(s)
-    above, allm = ma_state(s)
-    name = meta["name_ar"]
-    url = SITE["base_url"] + "stocks/" + sym + ".html"
-    title = f"سهم {name} ({sym}): السعر والمستويات | عقل البورصة المصرية"
-    desc = (f"{name} {sym}: السعر {price(c)} ج.م، التغير {pct(ch)}، حجم التداول، المتوسطات، "
-            f"ومستويات الشهر والسنة. بيانات متأخرة 15 دقيقة · تحليل تعليمي مش نصيحة استثمارية.")
-    o = [page_head(title, desc, url, 1)]
+# ---------- stock page ----------
+def stock_page(s):
+    sym = s["sym"]; short = s["ar_short"]; full = s["ar_full"]
+    url = f"{BASE}stocks/{sym}"
+    title = f"سعر سهم {short} ({sym}) والمستويات | {BRAND}"
+    desc = (f"سعر سهم {short} {sym} النهاردة {price(s['close'])} جنيه، بتغير {pct(s['chg'])}. "
+            f"حجم التداول والمتوسطات ومستويات الشهر والسنة وبيانات الشركة. آخر جلسة {dt_ar(s['trade_date'], False)}. "
+            f"تحليل تعليمي مش نصيحة استثمارية.")
+    jl = {"@context": "https://schema.org", "@graph": [
+        {"@type": "WebPage", "@id": url + "#page", "url": url, "name": title,
+         "description": desc, "inLanguage": "ar",
+         "isPartOf": {"@id": BASE + "#website"},
+         "about": {"@id": url + "#company"},
+         "breadcrumb": {"@id": url + "#crumb"}},
+        {"@type": "Corporation", "@id": url + "#company", "name": full,
+         "alternateName": [x for x in (short, s["en"]) if x and x != full],
+         "tickerSymbol": sym, "url": url},
+        dict(crumb_ld([("الرئيسية", BASE), ("القطاعات", BASE + "sectors/"),
+                       (SECTORS[s["sector_slug"]]["ar"], f"{BASE}sectors/{s['sector_slug']}"),
+                       (short, url)]), **{"@context": "https://schema.org"}),
+    ]}
+    o = [head(title, desc, url, jl)]
     o.append(f"""<div class="hero">
-  <p class="kicker">سهم مصري · {esc(meta['sector_ar'])}</p>
-  <h1>{esc(name)} <span class="sym">{sym}</span></h1>
-  <p class="meta">آخر تحديث للصفحة: {dt_ar(SNAP['generated_at'])}<span class="dot">·</span>بيانات متأخرة حوالي 15 دقيقة<span class="dot">·</span>المصدر: TradingView</p>
+  <p class="kicker">سهم مصري · {esc(s['sector_ar'])}</p>
+  <h1>{esc(short)} <span class="sym">{sym}</span></h1>
+  <p class="meta">آخر جلسة: {dt_ar(s['trade_date'])}<span class="dot">·</span>البيانات متأخرة حوالي 15 دقيقة<span class="dot">·</span>فيد البورصة المصرية</p>
 </div>""")
-    # CTA at the very top
-    o.append(CTA.substitute(
-        head=f"سهم {name} عندك في البوت، مش بس هنا",
-        body="البوت بيبعتلك كل يوم الساعة 9:45 قائمة الأسهم اللي عليها حركة، وقراءة السوق، وسجل إشارات منشور بالنتيجة، والتنبيهات على أسهمك.",
-        link=esc(f"{SITE['bot']}?start={sym}")))
-    # price card
+    o.append(cta(f"سهم {short} عندك في البوت، مش بس هنا",
+                 "البوت بيبعتلك كل يوم الساعة 9:45 قائمة الأسهم اللي عليها حركة، وقراءة السوق، وسجل إشارات منشور بالنتيجة، والتنبيهات على أسهمك.",
+                 sym))
+    p52 = pos52(s)
     o.append(f"""<div class="card">
   <div class="price-top">
-    <div class="price"><bdi>{price(c)}</bdi> <span>ج.م</span></div>
-    <div class="chg {cls(ch)}"><bdi>{arrow(ch)} {pct(ch)}</bdi></div>
+    <div class="price">{B(price(s['close']))} <span>ج.م</span></div>
+    <div class="chg {cls(s['chg'])}">{B(arrow(s['chg']) + " " + pct(s['chg']))}</div>
   </div>
   <div class="grid">
-    <div>الافتتاح<b><bdi>{price(s.get('open'))}</bdi></b></div>
-    <div>الإغلاق السابق<b><bdi>{price(c - (s.get('change_abs') or 0))}</bdi></b></div>
-    <div>أعلى سعر اليوم<b><bdi>{price(s.get('high'))}</bdi></b></div>
-    <div>أدنى سعر اليوم<b><bdi>{price(s.get('low'))}</bdi></b></div>
-    <div>حجم التداول<b>{vol(s.get('volume'))} سهم</b></div>
-    <div>قيمة التداول التقريبية<b>{egp_m((s.get('volume') or 0) * c)}</b></div>
-    <div>القيمة السوقية<b>{cap(s.get('market_cap_basic'))}</b></div>
-    <div>الحركة اليومية المتوسطة (ATR)<b><bdi>{price(s.get('ATR'))}</bdi> ج.م</b></div>
-  </div>
-  <div class="range">
-    <div class="labels"><span>أدنى 52 أسبوع: <bdi>{price(s.get('price_52_week_low'))}</bdi></span><span>أعلى 52 أسبوع: <bdi>{price(s.get('price_52_week_high'))}</bdi></span></div>
+    <div>الافتتاح<b>{B(price(s['open']))}</b></div>
+    <div>الإغلاق السابق<b>{B(price(s['prev']))}</b></div>
+    <div>أعلى سعر اليوم<b>{B(price(s['high']))}</b></div>
+    <div>أدنى سعر اليوم<b>{B(price(s['low']))}</b></div>
+    <div>حجم التداول<b>{vol(s['vol'])} سهم</b></div>
+    <div>قيمة التداول<b>{money(s['value'])}</b></div>
+    <div>عدد الصفقات<b>{num(s['trades'])}</b></div>
+    <div>متوسط السعر المرجح (VWAP)<b>{B(price(s['vwap']))} ج.م</b></div>
+  </div>""")
+    if p52 is not None:
+        o.append(f"""  <div class="range">
+    <div class="labels"><span>أدنى 52 أسبوع: {B(price(s['lo52']))}</span><span>أعلى 52 أسبوع: {B(price(s['hi52']))}</span></div>
     <div class="track"><span class="pin" style="right:{p52:.1f}%"></span></div>
-    <div class="note">السهم عند <bdi>{p52:.0f}%</bdi> من مدى السنة. {esc(meta['about_ar'])}</div>
-  </div>
-</div>""")
-    # readings
+    <div class="note">السهم عند {B(f'{p52:.0f}%')} من مدى السنة</div>
+  </div>""")
+    o.append("</div>")
     rows = []
     for n in (20, 50, 200):
-        v = s.get(f"SMA{n}")
+        v = s.get(f"sma{n}")
         if not v: continue
-        d = dist(c, v)
-        word = "أعلى من" if d >= 0 else "أقل من"
-        rows.append(f'<li><span class="k">متوسط {n} يوم</span><span class="v"><bdi>{price(v)}</bdi> <span class="{cls(d)}"><bdi>({pct(d, dec=1)})</bdi></span></span></li>')
-    if s.get("RSI") is not None:
-        r = s["RSI"]
-        zone = "تشبع شراء" if r >= 70 else ("تشبع بيع" if r <= 30 else "محايد")
-        rows.append(f'<li><span class="k">مؤشر القوة النسبية RSI(14)</span><span class="v"><bdi>{r:.1f}</bdi> <span class="badge">{zone}</span></span></li>')
-    if s.get("relative_volume_10d_calc") is not None:
-        rows.append(f'<li><span class="k">الحجم مقابل متوسط 10 أيام</span><span class="v"><bdi>{s["relative_volume_10d_calc"]:.2f}×</bdi></span></li>')
-    if s.get("ATR") and c:
-        rows.append(f'<li><span class="k">حركة السهم اليومية المتوسطة</span><span class="v"><bdi>{s["ATR"]/c*100:.1f}%</bdi> من السعر</span></li>')
-    o.append(f"""<div class="card">
-  <h2>قراءة الأرقام</h2>
-  <ul class="rows">{''.join(rows)}</ul>
-</div>""")
-    # levels
+        d = dist(s["close"], v)
+        rows.append(f'<li><span class="k">متوسط {n} يوم</span><span class="v">{B(price(v))} <span class="{cls(d)}">{B("(" + pct(d, 1) + ")")}</span></span></li>')
+    if s.get("rsi") is not None:
+        r = float(s["rsi"]); zone = "تشبع شراء" if r >= 70 else ("تشبع بيع" if r <= 30 else "محايد")
+        rows.append(f'<li><span class="k">مؤشر القوة النسبية RSI(14)</span><span class="v">{B(f"{r:.1f}")} <span class="badge">{zone}</span></span></li>')
+    if s.get("avg30") and s.get("vol"):
+        ratio = float(s["vol"]) / float(s["avg30"])
+        rows.append(f'<li><span class="k">الحجم مقابل متوسط 30 يوم</span><span class="v">{B("%.2f×" % ratio)}</span></li>')
+    if s.get("atr") and s.get("close"):
+        atrp = float(s["atr"]) / float(s["close"]) * 100
+        rows.append(f'<li><span class="k">حركة السهم اليومية المتوسطة</span><span class="v">{B("%.1f%%" % atrp)} من السعر</span></li>')
+    if s.get("avg5") and s.get("avg30"):
+        rows.append(f'<li><span class="k">متوسط الحجم 5 أيام / 30 يوم</span><span class="v">{vol(s["avg5"])} / {vol(s["avg30"])}</span></li>')
+    o.append(f'<div class="card"><h2>قراءة الأرقام</h2><ul class="rows">{"".join(rows)}</ul></div>')
+
     lv = []
-    for label, hi_k, lo_k in (("الشهر الماضي", "High.1M", "Low.1M"), ("آخر 3 شهور", "High.3M", "Low.3M"), ("السنة", "price_52_week_high", "price_52_week_low")):
-        hi, lo = s.get(hi_k), s.get(lo_k)
+    for label, hi, lo in (("الشهر الماضي", s.get("hi1m"), s.get("lo1m")),
+                          ("آخر 3 شهور", s.get("hi3m"), s.get("lo3m")),
+                          ("السنة", s.get("hi52"), s.get("lo52"))):
         if not hi or not lo: continue
-        dh, dl = dist(c, hi), dist(c, lo)
-        lv.append(f'<li><span class="k">{label}</span><span class="v">من <bdi>{price(lo)}</bdi> إلى <bdi>{price(hi)}</bdi></span></li>')
-    o.append(f"""<div class="card">
-  <h2>مستويات مرجعية</h2>
+        lv.append(f'<li><span class="k">{label}</span><span class="v">من {B(price(lo))} إلى {B(price(hi))}</span></li>')
+    if lv:
+        o.append(f"""<div class="card"><h2>مستويات مرجعية</h2>
   <p style="font-size:13.5px;color:#5f6f69;margin-bottom:10px">أعلى وأدنى سعر وصله السهم في الفترات دي. دي أرقام حصلت فعلًا، مش أهداف ولا توقعات.</p>
-  <ul class="rows">{''.join(lv)}</ul>
-</div>""")
-    # performance
-    perf = []
-    for label, k in (("الأسبوع", "Perf.W"), ("الشهر", "Perf.1M"), ("3 شهور", "Perf.3M"), ("السنة", "Perf.Y")):
-        v = s.get(k)
-        if v is None: continue
-        perf.append(f'<tr><th>{label}</th><td class="{cls(v)}"><bdi>{pct(v, dec=1)}</bdi></td></tr>')
+  <ul class="rows">{''.join(lv)}</ul></div>""")
+
+    perf = [(lbl, s.get(k)) for lbl, k in (("الأسبوع", "perf_w"), ("الشهر", "perf_m"), ("3 شهور", "perf_3m"), ("السنة", "perf_y")) if s.get(k) is not None]
     if perf:
-        o.append(f"""<div class="card"><h2>التغير خلال</h2>
-  <table class="perf">{''.join(perf)}</table></div>""")
-    # plain
-    o.append(f"""<div class="card">
-  <h2>بالمصري</h2>
+        o.append('<div class="card"><h2>التغير خلال</h2><table class="perf">' +
+                 "".join(f'<tr><th>{l}</th><td class="{cls(v)}">{B(pct(v, 1))}</td></tr>' for l, v in perf) + "</table></div>")
+
+    comp = []
+    comp.append(f'<li><span class="k">الاسم الكامل</span><span class="v">{esc(full)}</span></li>')
+    if s["en"]: comp.append(f'<li><span class="k">الاسم بالإنجليزي</span><span class="v">{esc(s["en"])}</span></li>')
+    comp.append(f'<li><span class="k">الكود في البورصة</span><span class="v">{sym}</span></li>')
+    comp.append(f'<li><span class="k">القطاع</span><span class="v"><a href="{BASE}sectors/{s["sector_slug"]}">{esc(s["sector_ar"])}</a></span></li>')
+    if s.get("mcap"): comp.append(f'<li><span class="k">القيمة السوقية</span><span class="v">{money(s["mcap"])}</span></li>')
+    if s.get("shares"): comp.append(f'<li><span class="k">عدد الأسهم المدرجة</span><span class="v">{vol(s["shares"])} سهم</span></li>')
+    if s.get("free"): comp.append('<li><span class="k">نسبة الأسهم الحرة</span><span class="v">%s</span></li>' % B("%.1f%%" % (float(s["free"])*100)))
+    if s.get("eps"): comp.append(f'<li><span class="k">ربحية السهم (EPS)</span><span class="v">{B(price(s["eps"]))} ج.م</span></li>')
+    if s.get("pe"): comp.append('<li><span class="k">مكرر الربحية (P/E)</span><span class="v">%s</span></li>' % B("%.1f" % float(s["pe"])))
+    if s.get("div"): comp.append('<li><span class="k">عائد التوزيعات</span><span class="v">%s</span></li>' % B("%.2f%%" % float(s["div"])))
+    o.append(f'<div class="card"><h2>بيانات الشركة</h2><ul class="rows">{"".join(comp)}</ul></div>')
+
+    o.append(f"""<div class="card"><h2>بالمصري</h2>
   <p>{esc(summary(s))}</p>
-  <p style="font-size:13.5px;color:#5f6f69">ده وصف للأرقام اللي فوق، مش توصية بشراء أو بيع، ومش توقع للسعر.</p>
-</div>""")
-    # what stays in the bot
+  <p style="font-size:13.5px;color:#5f6f69">ده وصف للأرقام اللي فوق، مش توصية بشراء أو بيع، ومش توقع للسعر.</p></div>""")
+
     o.append("""<div class="card">
   <h2>اللي هتلاقيه في البوت ومش هتلاقيه هنا</h2>
   <ul class="rows">
@@ -281,80 +359,185 @@ def stock_page(meta):
     <li><span class="k">🔬 تحليل أي سهم</span><span class="v">تكتب الكود ويجيب</span></li>
   </ul>
 </div>""")
-    o.append(CTA.substitute(
-        head="افتح البوت واقرأ السوق كله",
-        body="الصفحة دي بتتحدّث مرة كل يوم بعد القفل. البوت شغال طول اليوم على 298 سهم.",
-        link=esc(f"{SITE['bot']}?start={sym}")))
-    o.append(page_foot(1))
-    write(f"stocks/{sym}.html", "\n".join(o))
-    return {"sym": sym, "name": name, "url": url}
+    o.append(cta("افتح البوت واقرأ السوق كله",
+                 f"الصفحة دي بتتحدّث مرة كل يوم بعد القفل. البوت شغال طول اليوم على {len(STOCKS)} سهم.", sym))
 
-def home_page(cards):
-    url = SITE["base_url"]
-    title = "عقل البورصة المصرية: أسعار وتحليل أسهم البورصة المصرية بالعربي"
-    desc = ("صفحة لكل سهم في البورصة المصرية: السعر، التغير، المتوسطات، والمستويات، بالعربي، "
-            "وتتحدّث كل يوم بعد قفل السوق. تحليل تعليمي مش نصيحة استثمارية.")
-    o = [page_head(title, desc, url, 0)]
-    eg = SNAP.get("egx30") or {}
+    rel = [x for x in SECTORS[s["sector_slug"]]["stocks"] if x["sym"] != sym][:4]
+    if len(rel) < 4:
+        rel += [x for x in STOCKS if x["sym"] != sym and x not in rel][:4 - len(rel)]
+    links = "".join(f'<a class="scard" href="{BASE}stocks/{x["sym"]}">'
+                    f'<div class="top"><span class="nm">{esc(x["ar_short"])}</span><span class="cd">{x["sym"]}</span></div>'
+                    f'<div class="px">{B(price(x["close"]))} <small class="{cls(x["chg"])}">{B(arrow(x["chg"]) + " " + pct(x["chg"]))}</small></div></a>'
+                    for x in rel)
+    o.append(f'<h2 class="sec-h">أسهم تانية في {esc(s["sector_ar"])}</h2><div class="slist">{links}</div>')
+    o.append(breadcrumb([("الرئيسية", BASE), ("القطاعات", BASE + "sectors/"),
+                         (SECTORS[s["sector_slug"]]["ar"], f"{BASE}sectors/{s['sector_slug']}"), (short, None)]))
+    o.append(foot())
+    write(f"stocks/{sym}.html", "\n".join(o))
+
+# ---------- sector page ----------
+def sector_page(slug):
+    sec = SECTORS[slug]; st = sec["stocks"]
+    url = f"{BASE}sectors/{slug}"
+    title = f"أسهم قطاع {sec['ar']} في البورصة المصرية | {BRAND}"
+    up = sum(1 for x in st if (x["chg"] or 0) > 0); dn = sum(1 for x in st if (x["chg"] or 0) < 0)
+    desc = (f"{len(st)} سهم في قطاع {sec['ar']} بالبورصة المصرية، بسعر كل سهم وتغيره النهاردة. "
+            f"صفحة لكل سهم فيها المستويات والمتوسطات. آخر جلسة {dt_ar(SESSION, False)}.")
+    jl = {"@context": "https://schema.org", "@graph": [
+        {"@type": "CollectionPage", "@id": url + "#page", "url": url, "name": title,
+         "inLanguage": "ar", "isPartOf": {"@id": BASE + "#website"},
+         "mainEntity": {"@type": "ItemList", "numberOfItems": len(st),
+                        "itemListElement": [{"@type": "ListItem", "position": i + 1, "name": x["ar_short"],
+                                             "url": f"{BASE}stocks/{x['sym']}"} for i, x in enumerate(st)]}},
+        dict(crumb_ld([("الرئيسية", BASE), ("القطاعات", BASE + "sectors/"), (sec["ar"], url)]), **{"@context": "https://schema.org"}),
+    ]}
+    o = [head(title, desc, url, jl)]
+    o.append(f"""<div class="hero">
+  <p class="kicker">قطاع</p>
+  <h1>أسهم {esc(sec['ar'])}</h1>
+  <p class="lead">{len(st)} سهم في البورصة المصرية · <span class="up">{up} صاعد</span> · <span class="down">{dn} هابط</span> · آخر جلسة {dt_ar(SESSION, False)}</p>
+</div>""")
+    o.append(cta("القطاع كله في البوت، مش سهم سهم",
+                 "البوت بيرتّب الأسهم اللي عليها حركة كل يوم 9:45، وبيقرأ السوق، وبيبعت تنبيهات على اللي تختاره.",
+                 "sector-" + slug))
+    o.append('<div class="card"><table class="tbl"><thead><tr><th>السهم</th><th>السعر</th><th>التغير</th><th>قيمة التداول</th></tr></thead><tbody>')
+    for x in st:
+        o.append(f'<tr><td><a href="{BASE}stocks/{x["sym"]}">{esc(x["ar_short"])}<span class="cd2">{x["sym"]}</span></a></td>'
+                 f'<td>{B(price(x["close"]))}</td>'
+                 f'<td class="{cls(x["chg"])}">{B(pct(x["chg"]))}</td>'
+                 f'<td>{money(x["value"])}</td></tr>')
+    o.append("</tbody></table></div>")
+    o.append(breadcrumb([("الرئيسية", BASE), ("القطاعات", BASE + "sectors/"), (sec["ar"], None)]))
+    o.append(foot())
+    write(f"sectors/{slug}.html", "\n".join(o))
+
+# ---------- sectors index ----------
+def sectors_index():
+    url = f"{BASE}sectors/"
+    title = f"قطاعات البورصة المصرية | {BRAND}"
+    desc = f"قطاعات البورصة المصرية الـ{len(SECTORS)} وعدد الأسهم في كل قطاع، مع صفحة لكل سهم فيها السعر والمستويات."
+    jl = {"@context": "https://schema.org", "@graph": [
+        {"@type": "CollectionPage", "@id": url + "#page", "url": url, "name": title, "inLanguage": "ar",
+         "isPartOf": {"@id": BASE + "#website"}},
+        dict(crumb_ld([("الرئيسية", BASE), ("القطاعات", url)]), **{"@context": "https://schema.org"})]}
+    o = [head(title, desc, url, jl)]
+    o.append(f"""<div class="hero"><p class="kicker">البورصة المصرية</p><h1>القطاعات</h1>
+  <p class="lead">{len(SECTORS)} قطاع، و{len(STOCKS)} سهم ليهم صفحة.</p></div>""")
+    o.append('<div class="card"><table class="tbl"><thead><tr><th>القطاع</th><th>عدد الأسهم</th><th>متوسط التغير</th></tr></thead><tbody>')
+    for k in SECTOR_ORDER:
+        sec = SECTORS[k]; st = sec["stocks"]
+        ch = [float(x["chg"]) for x in st if x["chg"] is not None]
+        avg = sum(ch) / len(ch) if ch else None
+        o.append(f'<tr><td><a href="{BASE}sectors/{k}">{esc(sec["ar"])}</a></td><td>{len(st)}</td>'
+                 f'<td class="{cls(avg)}">{B(pct(avg, 1)) if avg is not None else "—"}</td></tr>')
+    o.append("</tbody></table></div>")
+    o.append(breadcrumb([("الرئيسية", BASE), ("القطاعات", None)]))
+    o.append(foot())
+    write("sectors/index.html", "\n".join(o))
+
+# ---------- stocks index ----------
+def stocks_index():
+    url = f"{BASE}stocks/"
+    title = f"كل أسهم البورصة المصرية ({len(STOCKS)} سهم) بالأسعار | {BRAND}"
+    desc = f"قائمة كل أسهم البورصة المصرية ({len(STOCKS)} سهم) بالاسم والكود والسعر والتغير، ولكل سهم صفحة فيها المستويات وبيانات الشركة."
+    jl = {"@context": "https://schema.org", "@graph": [
+        {"@type": "CollectionPage", "@id": url + "#page", "url": url, "name": title, "inLanguage": "ar",
+         "isPartOf": {"@id": BASE + "#website"},
+         "mainEntity": {"@type": "ItemList", "numberOfItems": len(STOCKS),
+                        "itemListElement": [{"@type": "ListItem", "position": i + 1, "name": x["ar_short"],
+                                             "url": f"{BASE}stocks/{x['sym']}"} for i, x in enumerate(STOCKS)]}},
+        dict(crumb_ld([("الرئيسية", BASE), ("كل الأسهم", url)]), **{"@context": "https://schema.org"})]}
+    o = [head(title, desc, url, jl)]
+    o.append(f"""<div class="hero"><p class="kicker">البورصة المصرية</p><h1>كل الأسهم</h1>
+  <p class="lead">{len(STOCKS)} سهم، مرتّبين بالاسم. آخر جلسة {dt_ar(SESSION, False)}.</p></div>""")
+    o.append(cta("مش عارف تبدأ منين؟", "البوت بيختارلك الأسهم اللي عليها حركة كل يوم الصبح بدل ما تقلب في القائمة.",
+                 "all-stocks"))
+    o.append('<div class="card"><table class="tbl"><thead><tr><th>السهم</th><th>السعر</th><th>التغير</th></tr></thead><tbody>')
+    for x in STOCKS:
+        o.append(f'<tr><td><a href="{BASE}stocks/{x["sym"]}">{esc(x["ar_short"])}<span class="cd2">{x["sym"]}</span></a></td>'
+                 f'<td>{B(price(x["close"]))}</td><td class="{cls(x["chg"])}">{B(pct(x["chg"]))}</td></tr>')
+    o.append("</tbody></table></div>")
+    o.append(breadcrumb([("الرئيسية", BASE), ("كل الأسهم", None)]))
+    o.append(foot())
+    write("stocks/index.html", "\n".join(o))
+
+# ---------- home ----------
+def home_page():
+    url = BASE
+    title = f"{BRAND}: أسعار وتحليل أسهم البورصة المصرية بالعربي"
+    desc = (f"صفحة لكل سهم في البورصة المصرية: السعر النهاردة، التغير، المتوسطات، والمستويات، وبيانات الشركة. "
+            f"{len(STOCKS)} سهم، بالعربي، وتتحدّث كل يوم بعد قفل السوق. تحليل تعليمي مش نصيحة استثمارية.")
+    jl = {"@context": "https://schema.org", "@graph": [
+        {"@type": "WebSite", "@id": BASE + "#website", "url": BASE, "name": BRAND, "inLanguage": "ar",
+         "publisher": {"@id": BASE + "#org"}},
+        {"@type": "Organization", "@id": BASE + "#org", "name": BRAND, "url": BASE,
+         "sameAs": [BOT, CHANNEL]}]}
+    eg = TV.get("egx30") or {}
+    total_val = sum(float(s["value"] or 0) for s in STOCKS)
+    o = [head(title, desc, url, jl)]
     o.append(f"""<div class="hero">
   <p class="kicker">البورصة المصرية بالعربي</p>
-  <h1>عقل البورصة المصرية</h1>
+  <h1>{esc(BRAND)}</h1>
   <p class="lead">صفحة لكل سهم مصري: السعر النهاردة، مكانه من متوسطاته، ومستوياته. تتحدّث كل يوم بعد قفل السوق.</p>
 </div>""")
     if eg:
         o.append(f"""<div class="card">
   <div class="price-top">
     <div><div style="font-size:13px;color:#5f6f69">مؤشر EGX30</div>
-    <div class="price" style="font-size:32px"><bdi>{eg['close']:,.0f}</bdi></div></div>
-    <div class="chg {cls(eg.get('change'))}"><bdi>{arrow(eg.get('change'))} {pct(eg.get('change'))}</bdi></div>
+    <div class="price" style="font-size:32px">{B(f"{eg['close']:,.0f}")}</div></div>
+    <div class="chg {cls(eg.get('change'))}">{B(arrow(eg.get('change')) + " " + pct(eg.get('change')))}</div>
   </div>
-  <div class="meta" style="margin:12px 0 0"><bdi>{SNAP['stock_count']}</bdi> سهم مدرج<span class="dot">·</span>آخر تحديث: {dt_ar(SNAP['generated_at'])}<span class="dot">·</span>متأخر 15 دقيقة</div>
+  <div class="meta" style="margin:12px 0 0">{B(len(STOCKS))} سهم ليه صفحة<span class="dot">·</span>قيمة تداول {money(total_val)}<span class="dot">·</span>آخر جلسة {dt_ar(SESSION, False)}</div>
 </div>""")
-    o.append(CTA.substitute(
-        head="جوه البوت فيه أكتر من الصفحة دي",
-        body="جوه تيليجرام: قائمة 9:45 كل يوم، قراءة السوق، سجل إشارات منشور بالنتيجة، وتنبيهات على أسهمك.",
-        link=esc(f"{SITE['bot']}?start=site")))
+    o.append(cta("جوه البوت فيه أكتر من الصفحة دي",
+                 "قائمة 9:45 كل يوم، قراءة السوق، سجل إشارات منشور بالنتيجة، وتنبيهات على أسهمك."))
     o.append("""<div class="card">
   <h2>إيه ده بالظبط؟</h2>
   <ul class="rows">
     <li><span class="k">صفحة لكل سهم</span><span class="v">بالأرقام</span></li>
     <li><span class="k">تتحدّث أوتوماتيك</span><span class="v">كل يوم بعد القفل</span></li>
-    <li><span class="k">مصدر البيانات</span><span class="v">TradingView · متأخرة 15 دقيقة</span></li>
+    <li><span class="k">مصدر البيانات</span><span class="v">فيد البورصة · متأخرة 15 دقيقة</span></li>
   </ul>
   <p style="font-size:14px;color:#5f6f69;margin-top:12px">الفكرة بسيطة: اللي بيدوّر في جوجل على سهم مصري يلاقي صفحة عربية فيها أرقام حقيقية، بدل ما يلاقي منتدى. واللي عايز أكتر يفتح البوت.</p>
 </div>""")
-    o.append('<h2 style="font-size:17px;margin:22px 0 12px">الأسهم</h2><div class="slist">')
-    for m in META["stocks"]:
-        s = BY[m["symbol"]]; c = s["close"]; ch = s.get("change"); p = pos52(s)
-        o.append(f"""<a class="scard" href="stocks/{m['symbol']}.html">
-  <div class="top"><span class="nm">{esc(m['name_ar'])}</span><span class="cd">{m['symbol']}</span></div>
-  <div class="px"><bdi>{price(c)}</bdi> <small class="{cls(ch)}"><bdi>{arrow(ch)} {pct(ch)}</bdi></small></div>
-  <div class="bar"><i style="right:{p:.1f}%"></i></div>
-  <div class="foot"><span>{esc(m['sector_ar'])}</span><span><bdi>{p:.0f}%</bdi> من مدى السنة</span></div>
+    movers = sorted(STOCKS, key=lambda s: -(float(s["value"] or 0)))[:8]
+    o.append('<h2 class="sec-h">الأكثر تداولًا النهاردة</h2><div class="slist">')
+    for x in movers:
+        p = pos52(x)
+        o.append(f"""<a class="scard" href="{BASE}stocks/{x['sym']}">
+  <div class="top"><span class="nm">{esc(x['ar_short'])}</span><span class="cd">{x['sym']}</span></div>
+  <div class="px">{B(price(x['close']))} <small class="{cls(x['chg'])}">{B(arrow(x['chg']) + " " + pct(x['chg']))}</small></div>
+  <div class="bar"><i style="right:{(p or 0):.1f}%"></i></div>
+  <div class="foot"><span>{esc(x['sector_ar'])}</span><span>{B(f"{p:.0f}%")} من مدى السنة</span></div>
 </a>""")
     o.append("</div>")
-    o.append("""<div class="note-box" style="margin-top:16px">
-  <b>دي عيّنة مبدئية.</b> الموقع الكامل بيبقى فيه صفحة لكل سهم من 298 سهم مدرج، وتتولد أوتوماتيك من نفس أرقام البوت.
-</div>""")
-    o.append(page_foot(0))
+    o.append('<h2 class="sec-h">القطاعات</h2><div class="chips">')
+    for k in SECTOR_ORDER:
+        sec = SECTORS[k]
+        o.append(f'<a class="chip" href="{BASE}sectors/{k}">{esc(sec["ar"])} <b>{len(sec["stocks"])}</b></a>')
+    o.append("</div>")
+    o.append(f'<p style="margin:18px 0"><a class="more" href="{BASE}stocks/">شوف كل الـ{len(STOCKS)} سهم ←</a></p>')
+    o.append(foot())
     write("index.html", "\n".join(o))
-    return url
 
-def extras(cards):
-    urls = [(SITE["base_url"], 1.0)] + [(c["url"], 0.8) for c in cards]
+def extras():
+    urls = [(BASE, 1.0), (BASE + "stocks/", 0.9), (BASE + "sectors/", 0.8)]
+    urls += [(f"{BASE}sectors/{k}", 0.7) for k in SECTOR_ORDER]
+    urls += [(f"{BASE}stocks/{s['sym']}", 0.8) for s in STOCKS]
+    lastmod = (SESSION or "")[:10]
     sm = ['<?xml version="1.0" encoding="UTF-8"?>', '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">']
     for u, p in urls:
-        sm.append(f"<url><loc>{u}</loc><changefreq>daily</changefreq><priority>{p}</priority></url>")
+        sm.append(f"<url><loc>{u}</loc><lastmod>{lastmod}</lastmod><changefreq>daily</changefreq><priority>{p}</priority></url>")
     sm.append("</urlset>")
     write("sitemap.xml", "\n".join(sm))
-    write("robots.txt", f"User-agent: *\nAllow: /\nSitemap: {SITE['base_url']}sitemap.xml\n")
-    write("404.html", page_head("الصفحة مش موجودة | عقل البورصة المصرية", "الصفحة دي مش موجودة.",
-                                SITE["base_url"], 0) +
-          '<div class="hero"><h1>الصفحة مش موجودة</h1><p class="lead">يمكن السهم ده لسه مله صفحة. '
-          f'<a href="index.html">ارجع للأسهم</a>.</p></div>' + page_foot(0))
+    write("robots.txt", f"User-agent: *\nAllow: /\n\nSitemap: {BASE}sitemap.xml\n")
+    write("404.html", head("الصفحة مش موجودة | " + BRAND, "الصفحة دي مش موجودة.",
+                           BASE, {"@context": "https://schema.org", "@type": "WebPage", "name": "404"}) +
+          f'<div class="hero"><h1>الصفحة مش موجودة</h1><p class="lead">يمكن السهم ده لسه مله صفحة. '
+          f'<a href="{BASE}stocks/">ارجع لكل الأسهم</a>.</p></div>' + foot())
 
 if __name__ == "__main__":
-    cards = [stock_page(m) for m in META["stocks"]]
-    home = home_page(cards)
-    extras(cards)
-    print("built:", home, [c["sym"] for c in cards])
+    for s in STOCKS: stock_page(s)
+    for k in SECTORS: sector_page(k)
+    sectors_index(); stocks_index(); home_page(); extras()
+    print(f"stocks={len(STOCKS)} sectors={len(SECTORS)} out={OUT}")

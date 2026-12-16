@@ -372,7 +372,7 @@ def stock_page(s):
                     f'<div class="top"><span class="nm">{esc(x["ar_short"])}</span><span class="cd">{x["sym"]}</span></div>'
                     f'<div class="px">{B(price(x["close"]))} <small class="{cls(x["chg"])}">{B(arrow(x["chg"]) + " " + pct(x["chg"]))}</small></div></a>'
                     for x in rel)
-    o.append(f'<h2 class="sec-h">أسهم تانية في {esc(s["sector_ar"])}</h2><div class="slist">{links}</div>')
+    o.append(f'<h2 class="sec-h">أسهم تانية في قطاع {esc(s["sector_ar"])}</h2><div class="slist">{links}</div>')
     o.append(breadcrumb([("الرئيسية", BASE), ("القطاعات", BASE + "sectors/"),
                          (SECTORS[s["sector_slug"]]["ar"], f"{BASE}sectors/{s['sector_slug']}"), (short, None)]))
     o.append(foot())

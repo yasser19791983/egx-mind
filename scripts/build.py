@@ -193,7 +193,7 @@ def stock_page(meta):
     o.append(f"""<div class="hero">
   <p class="kicker">سهم مصري · {esc(meta['sector_ar'])}</p>
   <h1>{esc(name)} <span class="sym">{sym}</span></h1>
-  <p class="meta">آخر تحديث: {dt_ar(SNAP['generated_at'])}<span class="dot">·</span>بيانات متأخرة حوالي 15 دقيقة<span class="dot">·</span>المصدر: TradingView</p>
+  <p class="meta">آخر تحديث للصفحة: {dt_ar(SNAP['generated_at'])}<span class="dot">·</span>بيانات متأخرة حوالي 15 دقيقة<span class="dot">·</span>المصدر: TradingView</p>
 </div>""")
     # CTA at the very top
     o.append(CTA.substitute(
@@ -248,8 +248,8 @@ def stock_page(meta):
         hi, lo = s.get(hi_k), s.get(lo_k)
         if not hi or not lo: continue
         dh, dl = dist(c, hi), dist(c, lo)
-        lv.append(f'<li><span class="k">{label}</span><span class="v"><bdi>{price(lo)} — {price(hi)}</bdi></span></li>')
-        lv.append(f'<li><span class="k" style="font-size:13px">المسافة من الطرفين</span><span class="v" style="font-size:14px"><bdi>{pct(dh, dec=1)} / {pct(dl, dec=1)}</bdi></span></li>')
+        lv.append(f'<li><span class="k">{label}</span><span class="v">من <bdi>{price(lo)}</bdi> إلى <bdi>{price(hi)}</bdi></span></li>')
+        lv.append(f'<li style="padding-top:2px"><span class="k" style="font-size:13px">المسافة من السعر الحالي</span><span class="v" style="font-size:13.5px"><bdi>{pct(dh, dec=1)}</bdi> من الأعلى · <bdi>{pct(dl, dec=1)}</bdi> من الأدنى</span></li>')
     o.append(f"""<div class="card">
   <h2>مستويات مرجعية</h2>
   <p style="font-size:13.5px;color:#5f6f69;margin-bottom:10px">أعلى وأدنى سعر وصله السهم في الفترات دي، والمسافة بينهم وبين سعره النهاردة. دي أرقام حصلت فعلًا — مش أهداف ولا توقعات.</p>

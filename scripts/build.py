@@ -143,6 +143,7 @@ FOOT = Template("""</main>
 <footer class="site"><div class="wrap">
   <p class="legal">$disclaimer</p>
   <p>البيانات: TradingView (EGX) — متأخرة حوالي 15 دقيقة · آخر تحديث: $updated</p>
+  <p>الموقع مش تابع للبورصة المصرية ولا لأي شركة وساطة أو تداول.</p>
   <p>عقل البورصة المصرية — <a href="$bot">@egxmindbot</a> · <a href="$channel">القناة</a></p>
 </div></footer>
 </body></html>

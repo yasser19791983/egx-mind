@@ -2,13 +2,14 @@
 # -*- coding: utf-8 -*-
 """بناء صفحات الموقع من فيد البورصة + أرقام TradingView. مفيش سيرفر ومفيش قاعدة بيانات."""
 import json, os, re, html, datetime
+import indicators as ind
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA = os.path.join(HERE, "data")
 OUT = os.path.abspath(os.environ.get("OUT_DIR", os.path.join(HERE, "site")))
 CFG = json.load(open(os.path.join(DATA, "config.json"), encoding="utf-8"))
 FEED = json.load(open(os.path.join(DATA, "feed.json"), encoding="utf-8"))
-TV = json.load(open(os.path.join(DATA, "snapshot.json"), encoding="utf-8"))
+CANDLES = os.path.join(DATA, "candles")
 BASE = CFG["base_url"].rstrip("/") + "/"
 BRAND = CFG["brand"]; BRAND_EN = CFG["brand_en"]
 BOT = CFG["bot"]; CHANNEL = CFG["channel"]
@@ -74,32 +75,41 @@ def dt_ar(iso, with_time=True):
         s += f"، {h12}:{d.minute:02d} {'ص' if d.hour < 12 else 'م'}"
     return s
 
-# ---------- merge the two sources ----------
+# ---------- data: candles we own + the exchange feed ----------
 fmap = {}
 for r in FEED["rows"]:
     sym = (r.get("Reuters") or "").replace(".CA", "").upper()
     if sym: fmap[sym] = r
-tvmap = {s["symbol"]: s for s in TV["stocks"]}
 
 def slugify(s):
     s = re.sub(r"[^a-z0-9]+", "-", str(s).lower()).strip("-")
     return "-".join(s.split("-")[:3])
 
-# نفس قاعدة البوت: أسهم بس، من غير صناديق ومؤشرات
 FUNDS = {"EGX30ETF", "KASABF", "EGREF", "EGX33ETF", "TMGHETF"}
 STOCKS = []
-for sym, f in fmap.items():
-    t = tvmap.get(sym)
-    if not t: continue
+CANDLE_STATE = {"updated": 0, "missing": []}
+for sym, f in sorted(fmap.items()):
     ar_full = norm(f.get("ARB_NAME"))
-    if not ar_full: continue
-    if sym in FUNDS or "صندوق" in ar_full: continue
-    ar_short = norm(f.get("arb_shortname")) or ar_full
-    if len(ar_short) < 3: ar_short = ar_full
+    if not ar_full or sym in FUNDS or "صندوق" in ar_full: continue
+    path = os.path.join(CANDLES, sym + ".json")
+    if not f.get("CLOSE_PRICE"):
+        continue
+    if os.path.exists(path):
+        data = ind.load(path)
+        # كل تشغيل: الشمعة الأخيرة (وكل اللي بعدها) من فيد البورصة نفسه
+        if ind.apply_feed(data, f):
+            ind.save(path, data); CANDLE_STATE["updated"] += 1
+        m = ind.compute(data["bars"])
+    else:
+        # سهم من غير تاريخ شموع عندنا: الصفحة تطلع بالأسعار بس، والمؤشرات تتشال
+        CANDLE_STATE["missing"].append(sym)
+        m = {}
+    CANDLE_STATE.setdefault("since", [])
+    if data.get("since"): CANDLE_STATE["since"].append(data["since"])
     sector_ar = norm(f.get("arabic_desc")) or norm(f.get("ENG_DESC")) or "أسهم"
     sector_en = norm(f.get("ENG_DESC")) or sector_ar
     STOCKS.append({
-        "sym": sym, "ar_full": ar_full, "ar_short": ar_short,
+        "sym": sym, "ar_full": ar_full, "ar_short": norm(f.get("arb_shortname")) or ar_full,
         "en": norm(f.get("ENG_NAME")), "sector_ar": sector_ar, "sector_en": sector_en,
         "sector_slug": slugify(sector_en),
         "close": f.get("CLOSE_PRICE"), "chg": f.get("LAST_CHANGE_PRC"), "chg_abs": f.get("LAST_CHANGE"),
@@ -108,16 +118,17 @@ for sym, f in fmap.items():
         "low": min([x for x in (f.get("LOW_PRICE"), f.get("OPEN_PRICE"), f.get("CLOSE_PRICE"), f.get("HIGH_PRICE")) if x] or [0]) or None,
         "prev": f.get("PREVIOUS_CLOSE"), "vol": f.get("TOTAL_VOLUME"), "value": f.get("TOTAL_VALUE"),
         "trades": f.get("TOTAL_TRADES"), "vwap": f.get("vwap"),
-        "hi52": f.get("HIGH_52_WEEK") or t.get("price_52_week_high"),
-        "lo52": f.get("LOW_52_WEEk") or t.get("price_52_week_low"),
+        "hi52": f.get("HIGH_52_WEEK"), "lo52": f.get("LOW_52_WEEk"),
         "avg5": f.get("AVG_5Day"), "avg30": f.get("AVG_30Day"), "avg90": f.get("AVG_90Day"),
         "mcap": f.get("MARKET_CAP"), "shares": f.get("LISTED_SHARES"), "free": f.get("FREE_FLOAT"),
         "eps": f.get("EPS"), "pe": f.get("PE_RATIO"), "div": f.get("DIVIDEND_YIELD_PERC"),
         "trade_date": f.get("LAST_TRADE_DATE"),
-        "rsi": t.get("RSI"), "sma20": t.get("SMA20"), "sma50": t.get("SMA50"), "sma200": t.get("SMA200"),
-        "atr": t.get("ATR"), "hi1m": t.get("High.1M"), "lo1m": t.get("Low.1M"),
-        "hi3m": t.get("High.3M"), "lo3m": t.get("Low.3M"),
-        "perf_w": t.get("Perf.W"), "perf_m": t.get("Perf.1M"), "perf_3m": t.get("Perf.3M"), "perf_y": t.get("Perf.Y"),
+        # كل المؤشرات محسوبة عندنا من الشموع اليومية
+        "nbars": m.get("n"),
+        "rsi": m.get("rsi"), "sma20": m.get("sma20"), "sma50": m.get("sma50"), "sma200": m.get("sma200"),
+        "atr": m.get("atr"), "hi1m": m.get("hi1m"), "lo1m": m.get("lo1m"),
+        "hi3m": m.get("hi3m"), "lo3m": m.get("lo3m"),
+        "perf_w": m.get("perf_w"), "perf_m": m.get("perf_m"), "perf_3m": m.get("perf_3m"), "perf_y": m.get("perf_y"),
     })
 STOCKS.sort(key=lambda s: s["ar_short"].replace("ال", "", 1))
 BY = {s["sym"]: s for s in STOCKS}
@@ -222,7 +233,8 @@ def foot():
     return f"""</main>
 <footer class="site"><div class="wrap">
   <p class="legal">{esc(CFG['disclaimer'])}</p>
-  <p>الأرقام من فيد البورصة المصرية المتأخر (حوالي 15 دقيقة) ومن TradingView. آخر جلسة: {session_label()}.</p>
+  <p>الأسعار والحجم من فيد البورصة المصرية المتأخر (حوالي 15 دقيقة). المتوسطات والمؤشرات والفترات محسوبة عندنا من الشموع اليومية للسهم. آخر جلسة: {session_label()}.</p>
+  <p>تاريخ الشموع الأقدم اتبنى أول مرة من مصدر عام، والشموع من {esc(min(CANDLE_STATE.get('since') or [SESSION[:10] or '—']))} من البورصة.</p>
   <p>الموقع مش تابع للبورصة المصرية ولا لأي شركة وساطة أو تداول.</p>
   <p>{esc(BRAND)} · <a href="{esc(BOT)}">@egxmindbot</a> · <a href="{esc(CHANNEL)}">القناة</a></p>
 </div></footer>
@@ -317,6 +329,8 @@ def stock_page(s):
         rows.append(f'<li><span class="k">حركة السهم اليومية المتوسطة</span><span class="v">{B("%.1f%%" % atrp)} من السعر</span></li>')
     if s.get("avg5") and s.get("avg30"):
         rows.append(f'<li><span class="k">متوسط الحجم 5 أيام / 30 يوم</span><span class="v">{vol(s["avg5"])} / {vol(s["avg30"])}</span></li>')
+    if (s.get("nbars") or 0) < 15:
+        rows = ['<li><span class="k">مفيش بيانات كافية لحساب المؤشرات</span><span class="v">السهم اتداول أقل من 15 جلسة</span></li>']
     o.append(f'<div class="card"><h2>قراءة الأرقام</h2><ul class="rows">{"".join(rows)}</ul></div>')
 
     lv = []
@@ -475,22 +489,23 @@ def home_page():
          "publisher": {"@id": BASE + "#org"}},
         {"@type": "Organization", "@id": BASE + "#org", "name": BRAND, "url": BASE,
          "sameAs": [BOT, CHANNEL]}]}
-    eg = TV.get("egx30") or {}
     total_val = sum(float(s["value"] or 0) for s in STOCKS)
+    up = sum(1 for s in STOCKS if (s["chg"] or 0) > 0)
+    dn = sum(1 for s in STOCKS if (s["chg"] or 0) < 0)
+    flat = len(STOCKS) - up - dn
     o = [head(title, desc, url, jl)]
     o.append(f"""<div class="hero">
   <p class="kicker">البورصة المصرية بالعربي</p>
   <h1>{esc(BRAND)}</h1>
   <p class="lead">صفحة لكل سهم مصري: السعر النهاردة، مكانه من متوسطاته، ومستوياته. تتحدّث كل يوم بعد قفل السوق.</p>
 </div>""")
-    if eg:
-        o.append(f"""<div class="card">
+    o.append(f"""<div class="card">
   <div class="price-top">
-    <div><div style="font-size:13px;color:#5f6f69">مؤشر EGX30</div>
-    <div class="price" style="font-size:32px">{B(f"{eg['close']:,.0f}")}</div></div>
-    <div class="chg {cls(eg.get('change'))}">{B(arrow(eg.get('change')) + " " + pct(eg.get('change')))}</div>
+    <div><div style="font-size:13px;color:#5f6f69">ملخص السوق النهاردة</div>
+    <div class="price" style="font-size:30px">{B(len(STOCKS))} <span>سهم</span></div></div>
+    <div class="chg flat"><span class="up">{B(up)} صاعد</span> · <span class="down">{B(dn)} هابط</span></div>
   </div>
-  <div class="meta" style="margin:12px 0 0">{B(len(STOCKS))} سهم ليه صفحة<span class="dot">·</span>قيمة تداول {money(total_val)}<span class="dot">·</span>آخر جلسة {dt_ar(SESSION, False)}</div>
+  <div class="meta" style="margin:12px 0 0">قيمة التداول {money(total_val)}<span class="dot">·</span>{B(flat)} بدون تغير<span class="dot">·</span>آخر جلسة {dt_ar(SESSION, False)}</div>
 </div>""")
     o.append(cta("جوه البوت فيه أكتر من الصفحة دي",
                  "قائمة 9:45 كل يوم، قراءة السوق، سجل إشارات منشور بالنتيجة، وتنبيهات على أسهمك."))

@@ -13,13 +13,14 @@ body{
 a{color:var(--brand2);text-decoration:none}
 .wrap{max-width:720px;margin:0 auto;padding:0 16px 40px}
 header.site{background:var(--brand);color:#fff;padding:12px 0}
-header.site .wrap{padding-bottom:0;display:flex;align-items:center;justify-content:space-between;gap:12px}
-.brand{display:flex;align-items:center;gap:10px;color:#fff}
+header.site .wrap{padding-bottom:0;display:flex;align-items:center;justify-content:space-between;gap:8px}
+.brand{display:flex;align-items:center;gap:9px;color:#fff;min-width:0}
 .mark{width:34px;height:34px;border-radius:10px;background:linear-gradient(145deg,#1fbf82,#0d3b2b);
   display:grid;place-items:center;font-weight:800;font-size:18px;color:#fff;flex:0 0 auto}
-.brand b{font-size:16px;font-weight:700;line-height:1.2}
+.brand b{font-size:15px;font-weight:700;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block}
 .brand small{display:block;font-size:11px;color:#a9c9bb;letter-spacing:.5px}
-nav.top a{color:#cfe3da;font-size:13px;margin-inline-start:14px}
+nav.top{display:flex;gap:11px;flex:0 0 auto}
+nav.top a{color:#cfe3da;font-size:12.5px;white-space:nowrap}
 nav.top a:hover{color:#fff}
 
 .hero{padding:22px 0 4px}

@@ -213,7 +213,7 @@ def head(title, desc, canonical, jsonld):
     <span class="mark">ع</span>
     <span><b>{esc(BRAND)}</b><small>{esc(BRAND_EN)}</small></span>
   </a>
-  <nav class="top"><a href="{BASE}stocks/">كل الأسهم</a><a href="{BASE}sectors/">القطاعات</a><a href="{esc(BOT)}">البوت</a></nav>
+  <nav class="top"><a href="{BASE}stocks/">الأسهم</a><a href="{BASE}sectors/">القطاعات</a><a href="{esc(BOT)}">البوت</a></nav>
 </div></header>
 <main class="wrap">
 """

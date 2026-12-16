@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """Build the static EGX site from data/snapshot.json + data/stocks.json.
 No server, no database: every page is a file that gets committed."""
-import json, os, datetime, html
+import json, os, datetime, html, re
 from string import Template
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -17,6 +17,12 @@ DISCLAIMER = ("تحليل تعليمي وليس نصيحة استثمارية. �
               "ومش بديل عن بيانات وسيطك أو عن إفصاحات البورصة.")
 
 def esc(t): return html.escape(str(t), quote=True)
+
+AR = re.compile(r"[\u0600-\u06FF]")
+def B(x):
+    """Wrap pure-numeric strings in <bdi> so RTL layout doesn't reorder signs/percent."""
+    t = str(x)
+    return t if AR.search(t) else f"<bdi>{t}</bdi>"
 
 def price(x):
     if x is None: return "—"
@@ -197,23 +203,23 @@ def stock_page(meta):
     # price card
     o.append(f"""<div class="card">
   <div class="price-top">
-    <div class="price">{price(c)} <span>ج.م</span></div>
-    <div class="chg {cls(ch)}">{arrow(ch)} {pct(ch)}</div>
+    <div class="price"><bdi>{price(c)}</bdi> <span>ج.م</span></div>
+    <div class="chg {cls(ch)}"><bdi>{arrow(ch)} {pct(ch)}</bdi></div>
   </div>
   <div class="grid">
-    <div>الافتتاح<b>{price(s.get('open'))}</b></div>
-    <div>الإغلاق السابق<b>{price(c - (s.get('change_abs') or 0))}</b></div>
-    <div>أعلى سعر اليوم<b>{price(s.get('high'))}</b></div>
-    <div>أدنى سعر اليوم<b>{price(s.get('low'))}</b></div>
+    <div>الافتتاح<b><bdi>{price(s.get('open'))}</bdi></b></div>
+    <div>الإغلاق السابق<b><bdi>{price(c - (s.get('change_abs') or 0))}</bdi></b></div>
+    <div>أعلى سعر اليوم<b><bdi>{price(s.get('high'))}</bdi></b></div>
+    <div>أدنى سعر اليوم<b><bdi>{price(s.get('low'))}</bdi></b></div>
     <div>حجم التداول<b>{vol(s.get('volume'))} سهم</b></div>
     <div>قيمة التداول التقريبية<b>{egp_m((s.get('volume') or 0) * c)}</b></div>
     <div>القيمة السوقية<b>{cap(s.get('market_cap_basic'))}</b></div>
-    <div>الحركة اليومية المتوسطة (ATR)<b>{price(s.get('ATR'))} ج.م</b></div>
+    <div>الحركة اليومية المتوسطة (ATR)<b><bdi>{price(s.get('ATR'))}</bdi> ج.م</b></div>
   </div>
   <div class="range">
-    <div class="labels"><span>أدنى 52 أسبوع: {price(s.get('price_52_week_low'))}</span><span>أعلى 52 أسبوع: {price(s.get('price_52_week_high'))}</span></div>
+    <div class="labels"><span>أدنى 52 أسبوع: <bdi>{price(s.get('price_52_week_low'))}</bdi></span><span>أعلى 52 أسبوع: <bdi>{price(s.get('price_52_week_high'))}</bdi></span></div>
     <div class="track"><span class="pin" style="right:{p52:.1f}%"></span></div>
-    <div class="note">السهم عند {p52:.0f}% من مدى السنة — {esc(meta['about_ar'])}</div>
+    <div class="note">السهم عند <bdi>{p52:.0f}%</bdi> من مدى السنة — {esc(meta['about_ar'])}</div>
   </div>
 </div>""")
     # readings
@@ -223,15 +229,15 @@ def stock_page(meta):
         if not v: continue
         d = dist(c, v)
         word = "أعلى من" if d >= 0 else "أقل من"
-        rows.append(f'<li><span class="k">متوسط {n} يوم</span><span class="v">{price(v)} <span class="{cls(d)}">({pct(d, dec=1)})</span></span></li>')
+        rows.append(f'<li><span class="k">متوسط {n} يوم</span><span class="v"><bdi>{price(v)}</bdi> <span class="{cls(d)}"><bdi>({pct(d, dec=1)})</bdi></span></span></li>')
     if s.get("RSI") is not None:
         r = s["RSI"]
         zone = "تشبع شراء" if r >= 70 else ("تشبع بيع" if r <= 30 else "محايد")
-        rows.append(f'<li><span class="k">مؤشر القوة النسبية RSI(14)</span><span class="v">{r:.1f} <span class="badge">{zone}</span></span></li>')
+        rows.append(f'<li><span class="k">مؤشر القوة النسبية RSI(14)</span><span class="v"><bdi>{r:.1f}</bdi> <span class="badge">{zone}</span></span></li>')
     if s.get("relative_volume_10d_calc") is not None:
-        rows.append(f'<li><span class="k">الحجم مقابل متوسط 10 أيام</span><span class="v">{s["relative_volume_10d_calc"]:.2f}×</span></li>')
+        rows.append(f'<li><span class="k">الحجم مقابل متوسط 10 أيام</span><span class="v"><bdi>{s["relative_volume_10d_calc"]:.2f}×</bdi></span></li>')
     if s.get("ATR") and c:
-        rows.append(f'<li><span class="k">حركة السهم اليومية المتوسطة</span><span class="v">{s["ATR"]/c*100:.1f}% من السعر</span></li>')
+        rows.append(f'<li><span class="k">حركة السهم اليومية المتوسطة</span><span class="v"><bdi>{s["ATR"]/c*100:.1f}%</bdi> من السعر</span></li>')
     o.append(f"""<div class="card">
   <h2>قراءة الأرقام</h2>
   <ul class="rows">{''.join(rows)}</ul>
@@ -242,8 +248,8 @@ def stock_page(meta):
         hi, lo = s.get(hi_k), s.get(lo_k)
         if not hi or not lo: continue
         dh, dl = dist(c, hi), dist(c, lo)
-        lv.append(f'<li><span class="k">{label}</span><span class="v">{price(lo)} — {price(hi)}</span></li>')
-        lv.append(f'<li><span class="k" style="font-size:13px">المسافة من الطرفين</span><span class="v" style="font-size:14px">{pct(dh, dec=1)} / {pct(dl, dec=1)}</span></li>')
+        lv.append(f'<li><span class="k">{label}</span><span class="v"><bdi>{price(lo)} — {price(hi)}</bdi></span></li>')
+        lv.append(f'<li><span class="k" style="font-size:13px">المسافة من الطرفين</span><span class="v" style="font-size:14px"><bdi>{pct(dh, dec=1)} / {pct(dl, dec=1)}</bdi></span></li>')
     o.append(f"""<div class="card">
   <h2>مستويات مرجعية</h2>
   <p style="font-size:13.5px;color:#5f6f69;margin-bottom:10px">أعلى وأدنى سعر وصله السهم في الفترات دي، والمسافة بينهم وبين سعره النهاردة. دي أرقام حصلت فعلًا — مش أهداف ولا توقعات.</p>
@@ -254,7 +260,7 @@ def stock_page(meta):
     for label, k in (("الأسبوع", "Perf.W"), ("الشهر", "Perf.1M"), ("3 شهور", "Perf.3M"), ("السنة", "Perf.Y")):
         v = s.get(k)
         if v is None: continue
-        perf.append(f'<tr><th>{label}</th><td class="{cls(v)}">{pct(v, dec=1)}</td></tr>')
+        perf.append(f'<tr><th>{label}</th><td class="{cls(v)}"><bdi>{pct(v, dec=1)}</bdi></td></tr>')
     if perf:
         o.append(f"""<div class="card"><h2>التغير خلال</h2>
   <table class="perf">{''.join(perf)}</table></div>""")
@@ -299,13 +305,13 @@ def home_page(cards):
         o.append(f"""<div class="card">
   <div class="price-top">
     <div><div style="font-size:13px;color:#5f6f69">مؤشر EGX30</div>
-    <div class="price" style="font-size:32px">{eg['close']:,.0f}</div></div>
-    <div class="chg {cls(eg.get('change'))}">{arrow(eg.get('change'))} {pct(eg.get('change'))}</div>
+    <div class="price" style="font-size:32px"><bdi>{eg['close']:,.0f}</bdi></div></div>
+    <div class="chg {cls(eg.get('change'))}"><bdi>{arrow(eg.get('change'))} {pct(eg.get('change'))}</bdi></div>
   </div>
-  <div class="meta" style="margin:12px 0 0">{SNAP['stock_count']} سهم مدرج<span class="dot">·</span>آخر تحديث: {dt_ar(SNAP['generated_at'])}<span class="dot">·</span>متأخر 15 دقيقة</div>
+  <div class="meta" style="margin:12px 0 0"><bdi>{SNAP['stock_count']}</bdi> سهم مدرج<span class="dot">·</span>آخر تحديث: {dt_ar(SNAP['generated_at'])}<span class="dot">·</span>متأخر 15 دقيقة</div>
 </div>""")
     o.append(CTA.substitute(
-        head="البوت هو الأصل — الموقع ده واجهة",
+        head="جوه البوت فيه أكتر من الصفحة دي",
         body="جوه تيليجرام: قائمة 9:45 كل يوم، قراءة السوق، سجل إشارات منشور بالنتيجة، وتنبيهات على أسهمك.",
         link=esc(f"{SITE['bot']}?start=site")))
     o.append("""<div class="card">
@@ -322,9 +328,9 @@ def home_page(cards):
         s = BY[m["symbol"]]; c = s["close"]; ch = s.get("change"); p = pos52(s)
         o.append(f"""<a class="scard" href="stocks/{m['symbol']}.html">
   <div class="top"><span class="nm">{esc(m['name_ar'])}</span><span class="cd">{m['symbol']}</span></div>
-  <div class="px">{price(c)} <small class="{cls(ch)}">{arrow(ch)} {pct(ch)}</small></div>
+  <div class="px"><bdi>{price(c)}</bdi> <small class="{cls(ch)}"><bdi>{arrow(ch)} {pct(ch)}</bdi></small></div>
   <div class="bar"><i style="right:{p:.1f}%"></i></div>
-  <div class="foot"><span>{esc(m['sector_ar'])}</span><span>{p:.0f}% من مدى السنة</span></div>
+  <div class="foot"><span>{esc(m['sector_ar'])}</span><span><bdi>{p:.0f}%</bdi> من مدى السنة</span></div>
 </a>""")
     o.append("</div>")
     o.append("""<div class="note-box" style="margin-top:16px">

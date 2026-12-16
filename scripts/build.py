@@ -233,8 +233,6 @@ def foot():
     return f"""</main>
 <footer class="site"><div class="wrap">
   <p class="legal">{esc(CFG['disclaimer'])}</p>
-  <p>الأسعار والحجم من فيد البورصة المصرية المتأخر (حوالي 15 دقيقة). المتوسطات والمؤشرات والفترات محسوبة عندنا من الشموع اليومية للسهم. آخر جلسة: {session_label()}.</p>
-  <p>تاريخ الشموع الأقدم اتبنى أول مرة من مصدر عام، والشموع من {esc(min(CANDLE_STATE.get('since') or [SESSION[:10] or '—']))} من البورصة.</p>
   <p>الموقع مش تابع للبورصة المصرية ولا لأي شركة وساطة أو تداول.</p>
   <p>{esc(BRAND)} · <a href="{esc(BOT)}">@egxmindbot</a> · <a href="{esc(CHANNEL)}">القناة</a></p>
 </div></footer>
@@ -284,7 +282,7 @@ def stock_page(s):
     o.append(f"""<div class="hero">
   <p class="kicker">سهم مصري · {esc(s['sector_ar'])}</p>
   <h1>{esc(short)} <span class="sym">{sym}</span></h1>
-  <p class="meta">آخر جلسة: {dt_ar(s['trade_date'])}<span class="dot">·</span>البيانات متأخرة حوالي 15 دقيقة<span class="dot">·</span>فيد البورصة المصرية</p>
+  <p class="meta">آخر جلسة: {dt_ar(s['trade_date'])}</p>
 </div>""")
     o.append(cta(f"سهم {short} عندك في البوت، مش بس هنا",
                  "البوت بيبعتلك كل يوم الساعة 9:45 قائمة الأسهم اللي عليها حركة، وقراءة السوق، وسجل إشارات منشور بالنتيجة، والتنبيهات على أسهمك.",
@@ -377,7 +375,7 @@ def stock_page(s):
   </ul>
 </div>""")
     o.append(cta("افتح البوت واقرأ السوق كله",
-                 f"الصفحة دي بتتحدّث مرة كل يوم بعد القفل. البوت شغال طول اليوم على {len(STOCKS)} سهم.", sym))
+                 f"البوت شغال على {len(STOCKS)} سهم في البورصة المصرية، والصفحة دي واحدة منهم.", sym))
 
     rel = [x for x in SECTORS[s["sector_slug"]]["stocks"] if x["sym"] != sym][:4]
     if len(rel) < 4:
@@ -483,7 +481,7 @@ def home_page():
     url = BASE
     title = f"{BRAND}: أسعار وتحليل أسهم البورصة المصرية بالعربي"
     desc = (f"صفحة لكل سهم في البورصة المصرية: السعر النهاردة، التغير، المتوسطات، والمستويات، وبيانات الشركة. "
-            f"{len(STOCKS)} سهم، بالعربي، وتتحدّث كل يوم بعد قفل السوق. تحليل تعليمي مش نصيحة استثمارية.")
+            f"{len(STOCKS)} سهم، بالعربي. تحليل تعليمي مش نصيحة استثمارية.")
     jl = {"@context": "https://schema.org", "@graph": [
         {"@type": "WebSite", "@id": BASE + "#website", "url": BASE, "name": BRAND, "inLanguage": "ar",
          "publisher": {"@id": BASE + "#org"}},
@@ -497,7 +495,7 @@ def home_page():
     o.append(f"""<div class="hero">
   <p class="kicker">البورصة المصرية بالعربي</p>
   <h1>{esc(BRAND)}</h1>
-  <p class="lead">صفحة لكل سهم مصري: السعر النهاردة، مكانه من متوسطاته، ومستوياته. تتحدّث كل يوم بعد قفل السوق.</p>
+  <p class="lead">صفحة لكل سهم مصري: السعر النهاردة، مكانه من متوسطاته، ومستوياته.</p>
 </div>""")
     o.append(f"""<div class="card">
   <div class="price-top">
@@ -513,8 +511,8 @@ def home_page():
   <h2>إيه ده بالظبط؟</h2>
   <ul class="rows">
     <li><span class="k">صفحة لكل سهم</span><span class="v">بالأرقام</span></li>
-    <li><span class="k">تتحدّث أوتوماتيك</span><span class="v">كل يوم بعد القفل</span></li>
-    <li><span class="k">مصدر البيانات</span><span class="v">فيد البورصة · متأخرة 15 دقيقة</span></li>
+    <li><span class="k">المستويات</span><span class="v">أعلى وأدنى في الشهر والربع والسنة</span></li>
+    <li><span class="k">القطاعات</span><span class="v">{len(SECTORS)} قطاع في البورصة</span></li>
   </ul>
   <p style="font-size:14px;color:#5f6f69;margin-top:12px">الفكرة بسيطة: اللي بيدوّر في جوجل على سهم مصري يلاقي صفحة عربية فيها أرقام حقيقية، بدل ما يلاقي منتدى. واللي عايز أكتر يفتح البوت.</p>
 </div>""")

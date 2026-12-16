@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://yasser19791983.github.io/egx-mind/sitemap.xml

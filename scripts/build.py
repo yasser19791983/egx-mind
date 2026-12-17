@@ -86,11 +86,19 @@ def slugify(s):
     return "-".join(s.split("-")[:3])
 
 FUNDS = {"EGX30ETF", "KASABF", "EGREF", "EGX33ETF", "TMGHETF"}
+# سطور حقوق الاكتتاب (CCAP_R2 و GTWL_R1 وزيها) مش أسهم: بتتداول بسعر مرجعي مختلف
+# وحركتها مش حركة السهم. استبعادها في الحساب وفي الصفحات، زي ما البوت بيعمل.
+RIGHTS_RE = re.compile(r"[_\-]R\d+$")
+RIGHTS_NAME = ("حق اكتتاب", "حقوق اكتتاب", "حق إصدار")
+def is_rights(sym, name=""):
+    if RIGHTS_RE.search(str(sym or "").upper()): return True
+    return any(w in (name or "") for w in RIGHTS_NAME)
 STOCKS = []
 CANDLE_STATE = {"updated": 0, "missing": []}
 for sym, f in sorted(fmap.items()):
     ar_full = norm(f.get("ARB_NAME"))
     if not ar_full or sym in FUNDS or "صندوق" in ar_full: continue
+    if is_rights(sym, ar_full): continue
     path = os.path.join(CANDLES, sym + ".json")
     if not f.get("CLOSE_PRICE"):
         continue
@@ -487,10 +495,13 @@ def home_page():
          "publisher": {"@id": BASE + "#org"}},
         {"@type": "Organization", "@id": BASE + "#org", "name": BRAND, "url": BASE,
          "sameAs": [BOT, CHANNEL]}]}
-    total_val = sum(float(s["value"] or 0) for s in STOCKS)
-    up = sum(1 for s in STOCKS if (s["chg"] or 0) > 0)
-    dn = sum(1 for s in STOCKS if (s["chg"] or 0) < 0)
-    flat = len(STOCKS) - up - dn
+    # الأرقام اللي على الرئيسية بتتحسب على الأسهم المتداولة النهاردة بس (قيمة تداول > 0)،
+    # من غير صناديق ومن غير سطور حقوق، عشان تطابق تقرير إقفال البوت.
+    TRADED = [s for s in STOCKS if float(s["value"] or 0) > 0]
+    total_val = sum(float(s["value"] or 0) for s in TRADED)
+    up = sum(1 for s in TRADED if (s["chg"] or 0) > 0)
+    dn = sum(1 for s in TRADED if (s["chg"] or 0) < 0)
+    flat = len(TRADED) - up - dn
     o = [head(title, desc, url, jl)]
     o.append(f"""<div class="hero">
   <p class="kicker">البورصة المصرية بالعربي</p>
@@ -500,7 +511,7 @@ def home_page():
     o.append(f"""<div class="card">
   <div class="price-top">
     <div><div style="font-size:13px;color:#5f6f69">ملخص السوق النهاردة</div>
-    <div class="price" style="font-size:30px">{B(len(STOCKS))} <span>سهم</span></div></div>
+    <div class="price" style="font-size:30px">{B(len(TRADED))} <span>سهم</span></div></div>
     <div class="chg flat"><span class="up">{B(up)} صاعد</span> · <span class="down">{B(dn)} هابط</span></div>
   </div>
   <div class="meta" style="margin:12px 0 0">قيمة التداول {money(total_val)}<span class="dot">·</span>{B(flat)} بدون تغير<span class="dot">·</span>آخر جلسة {dt_ar(SESSION, False)}</div>
@@ -556,4 +567,10 @@ if __name__ == "__main__":
     for s in STOCKS: stock_page(s)
     for k in SECTORS: sector_page(k)
     sectors_index(); stocks_index(); home_page(); extras()
+    # تنضيف: صفحات سطور الحقوق القديمة (لو كانت اتولّدت قبل الفلتر) مش تتساب منشورة
+    sdir = os.path.join(OUT, "stocks")
+    if os.path.isdir(sdir):
+        for f in os.listdir(sdir):
+            if f.endswith(".html") and is_rights(f[:-5]):
+                os.remove(os.path.join(sdir, f))
     print(f"stocks={len(STOCKS)} sectors={len(SECTORS)} out={OUT}")

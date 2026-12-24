@@ -119,7 +119,7 @@ for sym, f in sorted(fmap.items()):
     STOCKS.append({
         "sym": sym, "ar_full": ar_full, "ar_short": norm(f.get("arb_shortname")) or ar_full,
         "en": norm(f.get("ENG_NAME")), "sector_ar": sector_ar, "sector_en": sector_en,
-        "sector_slug": slugify(sector_en),
+        "sector_slug": slugify(sector_en) or "other",
         "close": f.get("CLOSE_PRICE"), "chg": f.get("LAST_CHANGE_PRC"), "chg_abs": f.get("LAST_CHANGE"),
         "open": f.get("OPEN_PRICE"),
         "high": max([x for x in (f.get("HIGH_PRICE"), f.get("OPEN_PRICE"), f.get("CLOSE_PRICE"), f.get("LOW_PRICE")) if x] or [0]) or None,
@@ -518,7 +518,7 @@ def home_page():
 </div>""")
     o.append(cta("جوه البوت فيه أكتر من الصفحة دي",
                  "قائمة 9:45 كل يوم، قراءة السوق، سجل إشارات منشور بالنتيجة، وتنبيهات على أسهمك."))
-    o.append("""<div class="card">
+    o.append(f"""<div class="card">
   <h2>إيه ده بالظبط؟</h2>
   <ul class="rows">
     <li><span class="k">صفحة لكل سهم</span><span class="v">بالأرقام</span></li>

@@ -81,6 +81,18 @@ for r in FEED["rows"]:
     sym = (r.get("Reuters") or "").replace(".CA", "").upper()
     if sym: fmap[sym] = r
 
+def chg_abs(f):
+    c, p = f.get("CLOSE_PRICE"), f.get("PREVIOUS_CLOSE")
+    try: c, p = float(c), float(p)
+    except (TypeError, ValueError): return None
+    return round(c - p, 6) if p > 0 else None
+
+def chg_pct(f):
+    a, p = chg_abs(f), f.get("PREVIOUS_CLOSE")
+    try: p = float(p)
+    except (TypeError, ValueError): return None
+    return a / p * 100.0 if (a is not None and p > 0) else None
+
 def slugify(s):
     s = re.sub(r"[^a-z0-9]+", "-", str(s).lower()).strip("-")
     return "-".join(s.split("-")[:3])
@@ -120,7 +132,7 @@ for sym, f in sorted(fmap.items()):
         "sym": sym, "ar_full": ar_full, "ar_short": norm(f.get("arb_shortname")) or ar_full,
         "en": norm(f.get("ENG_NAME")), "sector_ar": sector_ar, "sector_en": sector_en,
         "sector_slug": slugify(sector_en) or "other",
-        "close": f.get("CLOSE_PRICE"), "chg": f.get("LAST_CHANGE_PRC"), "chg_abs": f.get("LAST_CHANGE"),
+        "close": f.get("CLOSE_PRICE"), "chg": chg_pct(f), "chg_abs": chg_abs(f),
         "open": f.get("OPEN_PRICE"),
         "high": max([x for x in (f.get("HIGH_PRICE"), f.get("OPEN_PRICE"), f.get("CLOSE_PRICE"), f.get("LOW_PRICE")) if x] or [0]) or None,
         "low": min([x for x in (f.get("LOW_PRICE"), f.get("OPEN_PRICE"), f.get("CLOSE_PRICE"), f.get("HIGH_PRICE")) if x] or [0]) or None,

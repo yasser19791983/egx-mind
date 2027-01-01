@@ -106,11 +106,16 @@ def is_rights(sym, name=""):
     if RIGHTS_RE.search(str(sym or "").upper()): return True
     return any(w in (name or "") for w in RIGHTS_NAME)
 STOCKS = []
+OOC = []  # [site-fix-v4] رموز خارج المقصورة اللي اتشالت
 CANDLE_STATE = {"updated": 0, "missing": []}
 for sym, f in sorted(fmap.items()):
     ar_full = norm(f.get("ARB_NAME"))
     if not ar_full or sym in FUNDS or "صندوق" in ar_full: continue
     if is_rights(sym, ar_full): continue
+    # [site-fix-v4] خارج المقصورة مش سهم سوق — نفس قاعدة egxbot/lists.py
+    if str(f.get("MARKET_ID") or "").upper() == "OOTC":
+        OOC.append(sym)
+        continue
     path = os.path.join(CANDLES, sym + ".json")
     if not f.get("CLOSE_PRICE"):
         continue
@@ -159,6 +164,21 @@ SECTOR_ORDER = sorted(SECTORS, key=lambda k: -len(SECTORS[k]["stocks"]))
 SECTOR_OF = {s["sym"]: s["sector_slug"] for s in STOCKS}
 
 SESSION = STOCKS[0]["trade_date"] if STOCKS else ""
+# [site-fix-v4] جلسة المرجع = التاريخ الأشيع بين الأسهم، مش أول سهم في الترتيب:
+# لو أول سهم في الترتيب موقوف يوم، ما يقلبش كل صفحات الموقع «متجمدة».
+def _session_ref():
+    c = {}
+    for _s in STOCKS:
+        _d = str(_s.get("trade_date") or "")[:10]
+        if _d:
+            c[_d] = c.get(_d, 0) + 1
+    return max(c, key=c.get) if c else ""
+SESSION_REF = _session_ref()
+STALE_LINE = ('<p class="meta">الصفحة دي مش محدَّثة — السهم مش في تداول آخر جلسة، '
+              'والأرقام اللي فوق من آخر جلسة اتداول فيها.</p>')
+def is_stale(s):
+    d = str(s.get("trade_date") or "")[:10]
+    return bool(SESSION_REF) and bool(d) and d != SESSION_REF
 def session_label():
     return dt_ar(SESSION) if SESSION else "—"
 
@@ -217,8 +237,9 @@ def write(path, text):
     os.makedirs(os.path.dirname(full), exist_ok=True)
     open(full, "w", encoding="utf-8").write(text)
 
-def head(title, desc, canonical, jsonld):
+def head(title, desc, canonical, jsonld, noindex=False):  # [site-fix-v4]
     verify = f'<meta name="google-site-verification" content="{esc(GOOGLE_VERIFY)}">\n' if GOOGLE_VERIFY else ""
+    robots = "noindex,follow" if noindex else "index,follow,max-image-preview:large"  # [site-fix-v4]
     return f"""<!doctype html>
 <html lang="ar" dir="rtl">
 <head>
@@ -227,7 +248,7 @@ def head(title, desc, canonical, jsonld):
 <title>{esc(title)}</title>
 <meta name="description" content="{esc(desc)}">
 <link rel="canonical" href="{esc(canonical)}">
-{verify}<meta name="robots" content="index,follow,max-image-preview:large">
+{verify}<meta name="robots" content="{robots}">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="{esc(BRAND)}">
 <meta property="og:title" content="{esc(title)}">
@@ -298,12 +319,12 @@ def stock_page(s):
                        (SECTORS[s["sector_slug"]]["ar"], f"{BASE}sectors/{s['sector_slug']}"),
                        (short, url)]), **{"@context": "https://schema.org"}),
     ]}
-    o = [head(title, desc, url, jl)]
+    o = [head(title, desc, url, jl, noindex=is_stale(s))]  # [site-fix-v4]
     o.append(f"""<div class="hero">
   <p class="kicker">سهم مصري · {esc(s['sector_ar'])}</p>
   <h1>{esc(short)} <span class="sym">{sym}</span></h1>
   <p class="meta">آخر جلسة: {dt_ar(s['trade_date'])}</p>
-</div>""")
+{STALE_LINE if is_stale(s) else ""}</div>""")
     o.append(cta(f"سهم {short} عندك في البوت، مش بس هنا",
                  "البوت بيبعتلك كل يوم الساعة 9:45 قائمة الأسهم اللي عليها حركة، وقراءة السوق، وسجل إشارات منشور بالنتيجة، والتنبيهات على أسهمك.",
                  sym))
@@ -562,7 +583,7 @@ def home_page():
 def extras():
     urls = [(BASE, 1.0), (BASE + "stocks/", 0.9), (BASE + "sectors/", 0.8)]
     urls += [(f"{BASE}sectors/{k}", 0.7) for k in SECTOR_ORDER]
-    urls += [(f"{BASE}stocks/{s['sym']}", 0.8) for s in STOCKS]
+    urls += [(f"{BASE}stocks/{s['sym']}", 0.8) for s in STOCKS if not is_stale(s)]  # [site-fix-v4]
     lastmod = (SESSION or "")[:10]
     sm = ['<?xml version="1.0" encoding="UTF-8"?>', '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">']
     for u, p in urls:
@@ -585,4 +606,30 @@ if __name__ == "__main__":
         for f in os.listdir(sdir):
             if f.endswith(".html") and is_rights(f[:-5]):
                 os.remove(os.path.join(sdir, f))
-    print(f"stocks={len(STOCKS)} sectors={len(SECTORS)} out={OUT}")
+    # [site-fix-v4] صفحات أسهم مش في فيد آخر جلسة: تفضل منشورة (مش بنمسحها)، بس تخرج
+    # من جوجل ومن sitemap، ويتحط تحتها سطر يوضّح إنها مش محدَّثة. لو السهم رجع للفيد،
+    # البناء بيكتب صفحته من جديد في نفس التشغيل.
+    noidx = 0
+    if os.path.isdir(sdir):
+        for fn in sorted(os.listdir(sdir)):
+            if not fn.endswith(".html") or fn[:-5] in BY:
+                continue
+            p = os.path.join(sdir, fn)
+            with open(p, encoding="utf-8") as fh:
+                t = fh.read()
+            if 'content="noindex,follow"' in t:
+                continue
+            # صفحات مش صفحات سهم (زي stocks/index.html) مش بنلمسها
+            if '<p class="meta">آخر جلسة:' not in t:
+                continue
+            t2 = t.replace('content="index,follow,max-image-preview:large"',
+                           'content="noindex,follow"', 1)
+            if t2 == t:
+                continue
+            m = re.search(r'<p class="meta">آخر جلسة:[^<]*</p>', t2)
+            if m and STALE_LINE not in t2:
+                t2 = t2[:m.end()] + "\n" + STALE_LINE + t2[m.end():]
+            with open(p, "w", encoding="utf-8") as fh:
+                fh.write(t2)
+            noidx += 1
+    print(f"stocks={len(STOCKS)} sectors={len(SECTORS)} ooc={len(OOC)} noindex={noidx} out={OUT}")
